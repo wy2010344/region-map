@@ -1,0 +1,247 @@
+@import "tailwindcss";
+
+/*
+ * 主题令牌：浅色为默认值，深色由 <html data-theme="dark"> 覆盖。
+ * data-theme 由 index.html 的内联脚本在首帧前写入（跟随系统 / 用户手动切换），
+ * @theme inline 让 Tailwind 语义类直接引用这些变量。
+ */
+:root {
+  color-scheme: light;
+
+  --ink: #211f1b;
+  --ink-soft: #3a372f;
+  --muted: #76726a;
+  --faint: #9b978e;
+  --line: #e6e3db;
+  --line-strong: #d6d2c8;
+  --canvas: #f5f3ee;
+  --surface: #ffffff;
+  --surface-mute: #efede8;
+
+  --acc-blue-bg: #e1f3fe;
+  --acc-blue-fg: #1f6c9f;
+  --acc-yellow-bg: #fbf3db;
+  --acc-yellow-fg: #956400;
+  --acc-red-bg: #f9e3e4;
+  --acc-red-fg: #9f2f2d;
+  --acc-orange-bg: #f3e2d6;
+  --acc-orange-fg: #9a5411;
+  --acc-green-bg: #edf3ec;
+  --acc-green-fg: #346538;
+
+  /* 地图配色（浅色） */
+  --map-fill: #e8e2d4;
+  --map-fill-hover: #f2e3b6;
+  --map-fill-selected: #f4d88c;
+  --map-stroke-prov: #b4aa98;
+  --map-stroke-city: #c2b8a6;
+  --map-stroke-county: #c9c0b0;
+  --map-stroke-town: #ada28c;
+  --map-stroke-selected: #b4562a;
+  --map-decor: #9aa7b4;
+  --map-label: #3d382f;
+  --map-label-halo: #f5f3ee;
+  --map-label-selected: #8c3d18;
+  --map-link: #b4562a;
+  --map-link-text: #8c3d18;
+  --map-village: #1f7a78;
+  --map-village-ring: #ffffff;
+
+  --font-geist-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  --font-geist-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+
+  --ink: #eceae4;
+  --ink-soft: #c9c5bc;
+  --muted: #a5a096;
+  --faint: #817d74;
+  --line: #35322d;
+  --line-strong: #49453e;
+  --canvas: #171614;
+  --surface: #201f1c;
+  --surface-mute: #2b2925;
+
+  --acc-blue-bg: #163244;
+  --acc-blue-fg: #8fcdf0;
+  --acc-yellow-bg: #3a3218;
+  --acc-yellow-fg: #e8c96d;
+  --acc-red-bg: #3c2224;
+  --acc-red-fg: #f09b9b;
+  --acc-orange-bg: #3d2a1e;
+  --acc-orange-fg: #f2b27c;
+  --acc-green-bg: #22352a;
+  --acc-green-fg: #96d3a6;
+
+  /* 地图配色（深色） */
+  --map-fill: #26241f;
+  --map-fill-hover: #3c3627;
+  --map-fill-selected: #4a3d22;
+  --map-stroke-prov: #4f4a40;
+  --map-stroke-city: #403c34;
+  --map-stroke-county: #48443b;
+  --map-stroke-town: #575247;
+  --map-stroke-selected: #f0a06a;
+  --map-decor: #5d6b78;
+  --map-label: #dcd7cc;
+  --map-label-halo: #171614;
+  --map-label-selected: #f6b487;
+  --map-link: #f0a06a;
+  --map-link-text: #f6b487;
+  --map-village: #7fd3cf;
+  --map-village-ring: #171614;
+}
+
+@theme inline {
+  --color-background: var(--canvas);
+  --color-foreground: var(--ink);
+  --font-sans: var(--font-geist-sans);
+  --font-mono: var(--font-geist-mono);
+
+  --color-ink: var(--ink);
+  --color-ink-soft: var(--ink-soft);
+  --color-muted: var(--muted);
+  --color-faint: var(--faint);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-canvas: var(--canvas);
+  --color-surface: var(--surface);
+  --color-surface-mute: var(--surface-mute);
+
+  --color-acc-blue-bg: var(--acc-blue-bg);
+  --color-acc-blue-fg: var(--acc-blue-fg);
+  --color-acc-yellow-bg: var(--acc-yellow-bg);
+  --color-acc-yellow-fg: var(--acc-yellow-fg);
+  --color-acc-red-bg: var(--acc-red-bg);
+  --color-acc-red-fg: var(--acc-red-fg);
+  --color-acc-orange-bg: var(--acc-orange-bg);
+  --color-acc-orange-fg: var(--acc-orange-fg);
+  --color-acc-green-bg: var(--acc-green-bg);
+  --color-acc-green-fg: var(--acc-green-fg);
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--canvas);
+  color: var(--ink);
+  font-family: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  overscroll-behavior: none;
+}
+
+/* ───────────── 地图图层 ───────────── */
+
+.map-path {
+  fill: var(--map-fill);
+  vector-effect: non-scaling-stroke;
+  cursor: pointer;
+}
+
+.map-path:hover {
+  fill: var(--map-fill-hover);
+}
+
+.map-path[data-selected="true"] {
+  fill: var(--map-fill-selected);
+}
+
+.map-prov {
+  stroke: var(--map-stroke-prov);
+  stroke-width: 0.9;
+}
+
+.map-city {
+  stroke: var(--map-stroke-city);
+  stroke-width: 0.8;
+}
+
+.map-county {
+  stroke: var(--map-stroke-county);
+  stroke-width: 0.7;
+}
+
+.map-town {
+  stroke: var(--map-stroke-town);
+  stroke-width: 0.6;
+}
+
+.map-decor {
+  fill: none;
+  stroke: var(--map-decor);
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
+
+.map-selected-outline {
+  stroke: var(--map-stroke-selected);
+  stroke-width: 2.2;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+}
+
+.map-label {
+  fill: var(--map-label);
+  paint-order: stroke;
+  stroke: var(--map-label-halo);
+  stroke-width: 2.6px;
+  stroke-linejoin: round;
+  user-select: none;
+}
+
+.map-label-selected {
+  fill: var(--map-label-selected);
+  stroke-width: 3px;
+}
+
+.map-link {
+  stroke: var(--map-link);
+  stroke-width: 1.3;
+  stroke-dasharray: 4 3;
+}
+
+.map-link-text {
+  fill: var(--map-link-text);
+  paint-order: stroke;
+  stroke: var(--map-label-halo);
+  stroke-width: 3px;
+  stroke-linejoin: round;
+  user-select: none;
+}
+
+.village-dot {
+  fill: var(--map-village);
+  stroke: var(--map-village-ring);
+  stroke-width: 1.4;
+}
+
+.village-dot-selected {
+  fill: var(--map-stroke-selected);
+}
+
+.village-label {
+  fill: var(--map-label);
+  paint-order: stroke;
+  stroke: var(--map-label-halo);
+  stroke-width: 2.4px;
+  stroke-linejoin: round;
+  user-select: none;
+}
+
+.village-label-selected {
+  fill: var(--map-label-selected);
+  stroke-width: 3px;
+}
+
+/* 列表区滚动条做细一点 */
+.thin-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-strong) transparent;
+}
