@@ -36,6 +36,10 @@ export interface TownBundle {
   towns: Feature[];
   /** 县城所在乡镇（政府驻地）编码，用于地图特殊着色。 */
   seatTown: string | null;
+  /** 由乡镇网格并集推导的县界 / 市界 / 省界 path（上级边界以下级为准）。 */
+  xbPath: string;
+  cbPath: string;
+  pbPath: string;
 }
 
 export interface CatalogNode {

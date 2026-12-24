@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { boundsOf, polysToPath, villageKey } from "./geo";
+import { boundsOf, linesToPath, polysToPath, villageKey } from "./geo";
 import type {
   CatalogNode,
   Feature,
@@ -88,6 +88,12 @@ interface ProvinceBundle {
   seatCounty: string | null;
   /** 各市府所在区县：cityCode → countyCode。 */
   citySeatCounty: Record<string, string>;
+  /** 由地市并集推导的省界 path（深度 1 显示）。 */
+  pbFromCities: string;
+  /** 由区县并集推导的市界 path（按市编码；深度 2 显示）。 */
+  cityUpper: Record<string, string>;
+  /** 由区县并集推导的省界 path（深度 2 显示）。 */
+  pbFromCounties: string;
 }
 
 const featureByCode = new Map<string, Feature>();
@@ -113,6 +119,9 @@ function bundleOf(code: string): ProvinceBundle {
       seatCity: null,
       seatCounty: null,
       citySeatCounty: {},
+      pbFromCities: "",
+      cityUpper: {},
+      pbFromCounties: "",
     };
     bundles.set(code, b);
   }
@@ -159,13 +168,16 @@ export function ensureProvince(code: string): Promise<void> {
   let p = bundlePending.get(code);
   if (!p) {
     p = (async () => {
-      const raw = await fetchGzJson<{ c: RawFeatureTuple[]; sc?: string | null }>(`prov/${code}.json.gz`);
+      const raw = await fetchGzJson<{ c: RawFeatureTuple[]; sc?: string | null; pb?: [number, number][][] }>(
+        `prov/${code}.json.gz`,
+      );
       const cities = raw.c.map((t) => decodeFeature(t, 1));
       for (const f of cities) featureByCode.set(f.code, f);
       const b = bundleOf(code);
       b.cities = cities;
       b.citiesLoaded = true;
       b.seatCity = raw.sc ?? null;
+      b.pbFromCities = linesToPath(raw.pb ?? []);
       bump();
     })().finally(() => {
       bundlePending.delete(code);
@@ -186,6 +198,8 @@ export function ensureCounties(code: string): Promise<void> {
         x: RawFeatureTuple[];
         sx?: string | null;
         cx?: Record<string, string>;
+        cb?: Record<string, [number, number][][]>;
+        pb?: [number, number][][];
       }>(`counties/${code}.json.gz`);
       const counties = raw.x.map((t) => decodeFeature(t, 2));
       for (const f of counties) featureByCode.set(f.code, f);
@@ -194,6 +208,13 @@ export function ensureCounties(code: string): Promise<void> {
       b.countiesLoaded = true;
       b.seatCounty = raw.sx ?? null;
       b.citySeatCounty = raw.cx ?? {};
+      const cityUpper: Record<string, string> = {};
+      for (const [cityCode, lines] of Object.entries(raw.cb ?? {})) {
+        const d = linesToPath(lines);
+        if (d) cityUpper[cityCode] = d;
+      }
+      b.cityUpper = cityUpper;
+      b.pbFromCounties = linesToPath(raw.pb ?? []);
       bump();
     })().finally(() => {
       countyPending.delete(code);
@@ -214,13 +235,26 @@ export function ensureTowns(code: string): Promise<void> {
   let p = townPending.get(code);
   if (!p) {
     p = (async () => {
-      const raw = await fetchGzJson<{ t: RawFeatureTuple[]; s?: string | null }>(`towns/${code}.json.gz`);
+      const raw = await fetchGzJson<{
+        t: RawFeatureTuple[];
+        s?: string | null;
+        xb?: [number, number][][];
+        cb?: [number, number][][];
+        pb?: [number, number][][];
+      }>(`towns/${code}.json.gz`);
       const towns = raw.t.map((t) => decodeFeature(t, 3));
       for (const f of towns) {
         if (!f.parent) f.parent = code;
         featureByCode.set(f.code, f);
       }
-      townBundles.set(code, { code, towns, seatTown: raw.s ?? null });
+      townBundles.set(code, {
+        code,
+        towns,
+        seatTown: raw.s ?? null,
+        xbPath: linesToPath(raw.xb ?? []),
+        cbPath: linesToPath(raw.cb ?? []),
+        pbPath: linesToPath(raw.pb ?? []),
+      });
       while (townBundles.size > MAX_TOWN_BUNDLES) {
         const first = townBundles.keys().next().value as string | undefined;
         if (!first || first === code) break;

@@ -28,6 +28,12 @@ import {
 } from "./lib/geo.mjs";
 import { loadDatav } from "./lib/datav.mjs";
 import { unzip } from "./lib/zip.mjs";
+import {
+  buildNeighborIndex,
+  polysToLines,
+  splitOutlineByClass,
+  unionOutline,
+} from "./lib/outline.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const DATAV_CACHE = path.join(ROOT, "scripts/.cache/datav");
@@ -87,6 +93,11 @@ const add = (res) => {
 };
 
 const provFeatures = provinces.map((p) => toTuple(p, null, p.rawPolys, TOL_PROVINCE));
+const provPolys = new Map(provFeatures.map((t) => [t[0], t[6]]));
+
+// 区县简化多边形与上级归属：用于推导上级边界（以下级网格为准）以及镇界对面的邻县判定
+const countyPolys = new Map();
+const countyMeta = new Map();
 
 // 整理数据到省分片
 const bundleStats = [];
@@ -97,18 +108,30 @@ add(writeGz(path.join(OUT, "provinces.json.gz"), { f: provincesOut, d: decorOut 
 for (const prov of provinces) {
   const cityTuples = [];
   const countyTuples = [];
+  const cityGroups = [];
+  const directPolys = [];
   for (const child of prov.children) {
     if (child.isCity) {
       // city（地级）
       cityTuples.push(toTuple(child, prov.code, child.rawPolys, TOL_CITY));
       catalog.push([child.code, child.name, 1, prov.code, ...roundCenter(child.center ?? interiorPoint(simplifyFeature(child.rawPolys, TOL_CITY)))]);
+      const groupPolys = [];
       for (const county of child.children ?? []) {
-        countyTuples.push(toTuple(county, child.code, county.rawPolys, TOL_COUNTY));
+        const tuple = toTuple(county, child.code, county.rawPolys, TOL_COUNTY);
+        countyTuples.push(tuple);
+        groupPolys.push(tuple[6]);
+        countyPolys.set(county.code, tuple[6]);
+        countyMeta.set(county.code, { prov: prov.code, city: child.code });
         catalog.push([county.code, county.name, 2, child.code, ...roundCenter(county.center ?? interiorPoint(simplifyFeature(county.rawPolys, TOL_COUNTY)))]);
       }
+      if (groupPolys.length) cityGroups.push({ code: child.code, polys: groupPolys });
     } else {
       // 省直辖县级单位 / 直辖市区
-      countyTuples.push(toTuple(child, prov.code, child.rawPolys, TOL_COUNTY));
+      const tuple = toTuple(child, prov.code, child.rawPolys, TOL_COUNTY);
+      countyTuples.push(tuple);
+      directPolys.push(tuple[6]);
+      countyPolys.set(child.code, tuple[6]);
+      countyMeta.set(child.code, { prov: prov.code, city: prov.code });
       catalog.push([child.code, child.name, 2, prov.code, ...roundCenter(child.center ?? interiorPoint(simplifyFeature(child.rawPolys, TOL_COUNTY)))]);
     }
   }
@@ -141,12 +164,31 @@ for (const prov of provinces) {
     }
   }
 
-  const cityRes = writeGz(path.join(OUT, "prov", `${prov.code}.json.gz`), { c: cityTuples, sc: seatCity });
+  // 上级边界从下级网格推导：市级轮廓取各地市所辖区县的并集外轮廓，
+  // 省级轮廓有地市时取地市并集、无地市（直辖市/台湾）回退为省自身轮廓；深度 1 的省界取地市并集。
+  // 省级轮廓含省直辖县级单位，否则这些区域会在省界轮廓里留下“洞”
+  const provUpper =
+    cityTuples.length || directPolys.length
+      ? unionOutline([...cityTuples.map((t) => t[6]), ...directPolys])
+      : polysToLines(provPolys.get(prov.code) ?? []);
+  const cityUpper = {};
+  for (const g of cityGroups) cityUpper[g.code] = unionOutline(g.polys);
+  const countyProvUpper = countyTuples.length
+    ? unionOutline(countyTuples.map((t) => t[6]))
+    : provUpper;
+
+  const cityRes = writeGz(path.join(OUT, "prov", `${prov.code}.json.gz`), {
+    c: cityTuples,
+    sc: seatCity,
+    pb: provUpper,
+  });
   add(cityRes);
   const countyRes = writeGz(path.join(OUT, "counties", `${prov.code}.json.gz`), {
     x: countyTuples,
     sx: seatCounty,
     cx: citySeatCounty,
+    cb: cityUpper,
+    pb: countyProvUpper,
   });
   add(countyRes);
   bundleStats.push({ code: prov.code, name: prov.name, cities: cityTuples.length, counties: countyTuples.length, rawKB: ((cityRes.raw + countyRes.raw) / 1024) | 0, gzKB: ((cityRes.gz + countyRes.gz) / 1024) | 0 });
@@ -154,6 +196,7 @@ for (const prov of provinces) {
 
 // 乡镇数据（缓存存在才处理）
 const leafUnits = [...counties];
+const nearestOtherCounty = buildNeighborIndex(countyMeta, countyPolys);
 let townFiles = 0;
 let townMissing = 0;
 let villageTotal = 0;
@@ -298,7 +341,20 @@ for (const unit of leafUnits) {
     else seatMissing += 1;
   }
 
-  add(writeGz(path.join(OUT, "towns", `${unit.code}.json.gz`), { t: townTuples, s: seatTown }));
+  // 上级边界以下级（乡镇）网格为准：县界轮廓取自本县乡镇并集，
+  // 再按轮廓外侧相邻县的归属拆成县界（同市）/ 市界 / 省界（含国界、海岸）。
+  const outline = unionOutline(townTuples.map((t) => t[6]));
+  const ownMeta = countyMeta.get(unit.code) ?? { prov: unit.code.slice(0, 2) + "0000", city: unit.code };
+  const split = splitOutlineByClass(outline, (lon, lat) => {
+    const nb = nearestOtherCounty(unit.code, lon, lat);
+    if (!nb) return "pb";
+    const m = countyMeta.get(nb.code);
+    if (!m || m.prov !== ownMeta.prov) return "pb";
+    if (m.city !== ownMeta.city) return "cb";
+    return "xb";
+  });
+
+  add(writeGz(path.join(OUT, "towns", `${unit.code}.json.gz`), { t: townTuples, s: seatTown, xb: split.xb, cb: split.cb, pb: split.pb }));
   add(writeGz(path.join(OUT, "villages", `${unit.code}.json.gz`), { v: villages }));
   townFiles += 1;
   townTotal += townTuples.length;

@@ -169,16 +169,6 @@ const GeoPaths = memo(function GeoPaths({
       }}
     />
   );
-  // 边界描边统一放到上层叠加层：填充层会把下级的描边盖掉，单独画一遍才能让省界/市界/县界在镇级视图里仍然清楚
-  const renderEdge = (f: Feature, layer: "prov" | "city" | "county" | "town") => (
-    <path
-      key={`${layer}:${f.code}`}
-      d={f.path}
-      className={`map-edge map-${layer}`}
-      fill="none"
-      pointerEvents="none"
-    />
-  );
 
   const visibleCities = showCities
     ? bundles.flatMap((b) => b.cities).filter((f) => boundsIntersect(f.bounds, view))
@@ -190,22 +180,116 @@ const GeoPaths = memo(function GeoPaths({
     ? townBundles.flatMap((b) => b.towns).filter((f) => boundsIntersect(f.bounds, view))
     : [];
 
+  const provinceByCode = new Map(provinces.map((p) => [p.code, p]));
+  const loadedProvinces = bundles.filter((b) => {
+    const p = provinceByCode.get(b.code);
+    return p ? boundsIntersect(p.bounds, view) : false;
+  });
+
+  // 最细一级的网格：所有单元用同一种细线颜色；上级边界全部从这套网格推导（以下级为准）
+  const gridPaths: string[] = [];
+  // 上级边界：xb=县界，cb=市界，pb=省界（含国界/海岸），越高级越粗、颜色越深
+  const upper: { d: string; tier: "xb" | "cb" | "pb" }[] = [];
+  let selectedOverlay: string | null = selected && selected.level < deepestLevel ? selected.path : null;
+
+  if (deepestLevel === 0) {
+    for (const p of provinces) if (boundsIntersect(p.bounds, view)) gridPaths.push(p.path);
+  } else if (deepestLevel === 1) {
+    for (const f of visibleCities) gridPaths.push(f.path);
+    for (const b of loadedProvinces) {
+      if (!b.citiesLoaded) {
+        const p = provinceByCode.get(b.code);
+        if (p) gridPaths.push(p.path);
+        continue;
+      }
+      if (b.pbFromCities) upper.push({ d: b.pbFromCities, tier: "pb" });
+    }
+    if (selected && selected.level === 0) {
+      const b = bundles.find((x) => x.code === selected.code);
+      if (b?.pbFromCities) selectedOverlay = b.pbFromCities;
+    }
+  } else if (deepestLevel === 2) {
+    for (const f of visibleCounties) gridPaths.push(f.path);
+    for (const b of loadedProvinces) {
+      if (!b.countiesLoaded || b.counties.length === 0) {
+        const p = provinceByCode.get(b.code);
+        if (p) gridPaths.push(p.path);
+        if (!b.countiesLoaded) continue;
+      }
+      for (const d of Object.values(b.cityUpper)) if (d) upper.push({ d, tier: "cb" });
+      if (b.pbFromCounties) upper.push({ d: b.pbFromCounties, tier: "pb" });
+    }
+    if (selected && selected.level === 1) {
+      const b = bundles.find((x) => x.code === selected.parent);
+      const d = b?.cityUpper[selected.code];
+      if (d) selectedOverlay = d;
+    } else if (selected && selected.level === 0) {
+      const b = bundles.find((x) => x.code === selected.code);
+      if (b?.pbFromCounties) selectedOverlay = b.pbFromCounties;
+    }
+  } else {
+    for (const f of visibleTowns) gridPaths.push(f.path);
+    const townByCode = new Map(townBundles.map((b) => [b.code, b]));
+    const visibleCountyCodes = new Set(visibleCounties.map((c) => c.code));
+    for (const b of townBundles) {
+      if (!visibleCountyCodes.has(b.code)) continue;
+      if (b.xbPath) upper.push({ d: b.xbPath, tier: "xb" });
+      if (b.cbPath) upper.push({ d: b.cbPath, tier: "cb" });
+      if (b.pbPath) upper.push({ d: b.pbPath, tier: "pb" });
+    }
+    // 尚未加载 / 没有乡镇数据的县：以县界兜底，避免这块区域完全没有边界
+    for (const c of visibleCounties) {
+      if (townByCode.has(c.code)) continue;
+      upper.push({ d: c.path, tier: "xb" });
+    }
+    // 区县还没加载完的省：先用省界占位
+    for (const b of loadedProvinces) {
+      if (!b.countiesLoaded) {
+        const p = provinceByCode.get(b.code);
+        if (p && boundsIntersect(p.bounds, view)) gridPaths.push(p.path);
+      }
+    }
+    if (selected && selected.level === 2) {
+      const b = townByCode.get(selected.code);
+      if (b?.xbPath) selectedOverlay = b.xbPath;
+    } else if (selected && selected.level === 1) {
+      let d = "";
+      for (const tb of townBundles) {
+        const county = getLoadedFeature(tb.code);
+        if (county?.parent === selected.code) d += tb.cbPath + tb.pbPath;
+      }
+      if (d) selectedOverlay = d;
+    }
+  }
+
   return (
     <>
       <g className="map-layer-prov">{provinces.map((f) => renderPath(f, "prov"))}</g>
       {showCities && <g className="map-layer-city">{visibleCities.map((f) => renderPath(f, "city"))}</g>}
       {showCounties && <g className="map-layer-county">{visibleCounties.map((f) => renderPath(f, "county"))}</g>}
       {showTowns && <g className="map-layer-town">{visibleTowns.map((f) => renderPath(f, "town"))}</g>}
-      {/* 边界叠加层：按镇 → 县 → 市 → 省的顺序自下而上叠，越高级的边界压得越上 */}
+      {/* 边界叠加层：最细一级网格 + 从其推导的上级边界（县 → 市 → 省自下而上叠） */}
       <g className={`map-edges depth-${deepestLevel}`}>
-        {showTowns && visibleTowns.map((f) => renderEdge(f, "town"))}
-        {showCounties && visibleCounties.map((f) => renderEdge(f, "county"))}
-        {showCities && visibleCities.map((f) => renderEdge(f, "city"))}
-        {provinces.map((f) => renderEdge(f, "prov"))}
+        {gridPaths.map((d, i) => (
+          <path key={`g${i}`} d={d} className="map-grid" fill="none" pointerEvents="none" />
+        ))}
+        {(["xb", "cb", "pb"] as const).map((tier) =>
+          upper
+            .filter((u) => u.tier === tier)
+            .map((u, i) => (
+              <path
+                key={`${tier}${i}`}
+                d={u.d}
+                className={`map-upper map-upper-${tier}`}
+                fill="none"
+                pointerEvents="none"
+              />
+            )),
+        )}
       </g>
       {decorPath && <path d={decorPath} className="map-decor" pointerEvents="none" />}
-      {selected && selected.level < deepestLevel && (
-        <path d={selected.path} className="map-selected-outline" pointerEvents="none" fill="none" />
+      {selectedOverlay && (
+        <path d={selectedOverlay} className="map-selected-outline" pointerEvents="none" fill="none" />
       )}
     </>
   );

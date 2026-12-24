@@ -34,10 +34,10 @@
   --map-fill-seat: #f0d4c1;
   --map-fill-hover: #f2e3b6;
   --map-fill-selected: #f4d88c;
-  --map-stroke-prov: #6c5b41;
-  --map-stroke-city: #877558;
-  --map-stroke-county: #9b8a6c;
-  --map-stroke-town: #b9ae99;
+  --map-grid: #c4b9a6;
+  --map-upper-county: #a97f47;
+  --map-upper-city: #7a5730;
+  --map-upper-prov: #4a3317;
   --map-stroke-selected: #b4562a;
   --map-decor: #9aa7b4;
   --map-label: #3d382f;
@@ -79,10 +79,10 @@
   --map-fill-seat: #46301f;
   --map-fill-hover: #3c3627;
   --map-fill-selected: #4a3d22;
-  --map-stroke-prov: #c9bca2;
-  --map-stroke-city: #a3977f;
-  --map-stroke-county: #837966;
-  --map-stroke-town: #59544a;
+  --map-grid: #57524a;
+  --map-upper-county: #b99a6c;
+  --map-upper-city: #d6b688;
+  --map-upper-prov: #f2d6ab;
   --map-stroke-selected: #f0a06a;
   --map-decor: #5d6b78;
   --map-label: #dcd7cc;
@@ -163,62 +163,38 @@ body {
   stroke: none;
 }
 
-/* 边界叠加层：按镇 → 县 → 市 → 省自下而上叠，线宽与颜色逐级增强；越往下的深层视图里，上级边界逐级加粗 */
-.map-edge {
-  fill: none;
-  pointer-events: none;
+/* 边界叠加层：最细一级网格统一细色；上级边界由下级网格推导，层级越高颜色越深、线越粗 */
+.map-grid {
+  stroke: var(--map-grid);
+  stroke-width: 0.55;
   stroke-linejoin: round;
   stroke-linecap: round;
   vector-effect: non-scaling-stroke;
 }
 
-.map-edge.map-prov {
-  stroke: var(--map-stroke-prov);
-  stroke-width: 1.7;
+.map-edges.depth-0 .map-grid {
+  stroke-width: 0.75;
 }
 
-.map-edge.map-city {
-  stroke: var(--map-stroke-city);
-  stroke-width: 1.2;
+.map-upper {
+  stroke-linejoin: round;
+  stroke-linecap: round;
+  vector-effect: non-scaling-stroke;
 }
 
-.map-edge.map-county {
-  stroke: var(--map-stroke-county);
-  stroke-width: 0.85;
+.map-upper-xb {
+  stroke: var(--map-upper-county);
+  stroke-width: 1.05;
 }
 
-.map-edge.map-town {
-  stroke: var(--map-stroke-town);
-  stroke-width: 0.45;
-  opacity: 0.8;
+.map-upper-cb {
+  stroke: var(--map-upper-city);
+  stroke-width: 1.75;
 }
 
-.map-edges.depth-0 .map-edge.map-prov {
-  stroke-width: 1.1;
-}
-
-.map-edges.depth-1 .map-edge.map-prov {
-  stroke-width: 1.9;
-}
-
-.map-edges.depth-2 .map-edge.map-prov {
-  stroke-width: 2.1;
-}
-
-.map-edges.depth-2 .map-edge.map-city {
-  stroke-width: 1.4;
-}
-
-.map-edges.depth-3 .map-edge.map-prov {
-  stroke-width: 2.2;
-}
-
-.map-edges.depth-3 .map-edge.map-city {
-  stroke-width: 1.6;
-}
-
-.map-edges.depth-3 .map-edge.map-county {
-  stroke-width: 1.25;
+.map-upper-pb {
+  stroke: var(--map-upper-prov);
+  stroke-width: 2.6;
 }
 
 .map-decor {

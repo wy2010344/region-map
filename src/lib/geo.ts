@@ -80,6 +80,21 @@ export function polysToPath(polys: MultiPolygon): string {
   return d;
 }
 
+/** 把轮廓折线数组（并集边界等）转成预先投影到 BASE 世界坐标的 SVG path。 */
+export function linesToPath(lines: LngLat[][]): string {
+  let d = "";
+  for (const line of lines) {
+    if (!line || line.length < 2) continue;
+    for (let i = 0; i < line.length; i++) {
+      const p = line[i]!;
+      const x = (mercX(p[0]) * BASE).toFixed(1);
+      const y = (mercY(p[1]) * BASE).toFixed(1);
+      d += `${i === 0 ? "M" : "L"}${x} ${y}`;
+    }
+  }
+  return d;
+}
+
 export function distanceKm(a: LngLat, b: LngLat): number {
   const R = 6371.0088;
   const toRad = Math.PI / 180;
