@@ -169,34 +169,40 @@ const GeoPaths = memo(function GeoPaths({
       }}
     />
   );
+  // 边界描边统一放到上层叠加层：填充层会把下级的描边盖掉，单独画一遍才能让省界/市界/县界在镇级视图里仍然清楚
+  const renderEdge = (f: Feature, layer: "prov" | "city" | "county" | "town") => (
+    <path
+      key={`${layer}:${f.code}`}
+      d={f.path}
+      className={`map-edge map-${layer}`}
+      fill="none"
+      pointerEvents="none"
+    />
+  );
+
+  const visibleCities = showCities
+    ? bundles.flatMap((b) => b.cities).filter((f) => boundsIntersect(f.bounds, view))
+    : [];
+  const visibleCounties = showCounties
+    ? bundles.flatMap((b) => b.counties).filter((f) => boundsIntersect(f.bounds, view))
+    : [];
+  const visibleTowns = showTowns
+    ? townBundles.flatMap((b) => b.towns).filter((f) => boundsIntersect(f.bounds, view))
+    : [];
 
   return (
     <>
       <g className="map-layer-prov">{provinces.map((f) => renderPath(f, "prov"))}</g>
-      {showCities && (
-        <g className="map-layer-city">
-          {bundles
-            .flatMap((b) => b.cities)
-            .filter((f) => boundsIntersect(f.bounds, view))
-            .map((f) => renderPath(f, "city"))}
-        </g>
-      )}
-      {showCounties && (
-        <g className="map-layer-county">
-          {bundles
-            .flatMap((b) => b.counties)
-            .filter((f) => boundsIntersect(f.bounds, view))
-            .map((f) => renderPath(f, "county"))}
-        </g>
-      )}
-      {showTowns && (
-        <g className="map-layer-town">
-          {townBundles
-            .flatMap((b) => b.towns)
-            .filter((f) => boundsIntersect(f.bounds, view))
-            .map((f) => renderPath(f, "town"))}
-        </g>
-      )}
+      {showCities && <g className="map-layer-city">{visibleCities.map((f) => renderPath(f, "city"))}</g>}
+      {showCounties && <g className="map-layer-county">{visibleCounties.map((f) => renderPath(f, "county"))}</g>}
+      {showTowns && <g className="map-layer-town">{visibleTowns.map((f) => renderPath(f, "town"))}</g>}
+      {/* 边界叠加层：按镇 → 县 → 市 → 省的顺序自下而上叠，越高级的边界压得越上 */}
+      <g className={`map-edges depth-${deepestLevel}`}>
+        {showTowns && visibleTowns.map((f) => renderEdge(f, "town"))}
+        {showCounties && visibleCounties.map((f) => renderEdge(f, "county"))}
+        {showCities && visibleCities.map((f) => renderEdge(f, "city"))}
+        {provinces.map((f) => renderEdge(f, "prov"))}
+      </g>
       {decorPath && <path d={decorPath} className="map-decor" pointerEvents="none" />}
       {selected && selected.level < deepestLevel && (
         <path d={selected.path} className="map-selected-outline" pointerEvents="none" fill="none" />
