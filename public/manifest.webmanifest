@@ -1,0 +1,34 @@
+{
+  "name": "行政区划图册",
+  "short_name": "区划图册",
+  "description": "全国省、市、县、乡镇行政区划连续地图：点击放大、拖拽平移，查看边界、中心与相邻区域。",
+  "lang": "zh-CN",
+  "dir": "ltr",
+  "start_url": "/region-map/",
+  "scope": "/region-map/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#f5f3ee",
+  "theme_color": "#f5f3ee",
+  "categories": ["navigation", "utilities"],
+  "icons": [
+    {
+      "src": "icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icons/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

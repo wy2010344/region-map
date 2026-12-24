@@ -34,7 +34,8 @@ export interface Village {
 
 export interface TownBundle {
   towns: Feature[];
-  villages: Village[];
+  /** 县城所在乡镇（政府驻地）编码，用于地图特殊着色。 */
+  seatTown: string | null;
 }
 
 export interface CatalogNode {
@@ -53,4 +54,5 @@ export type RawFeatureTuple = [
   number,
   number,
   MultiPolygon,
+  number?,
 ];

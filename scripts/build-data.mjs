@@ -1,8 +1,10 @@
 /**
  * 生成 static 数据分片到 public/data/：
  *   provinces.json.gz          省级边界 + 九段线
- *   prov/{省码}.json.gz        该省全部地市 + 区县边界
- *   towns/{县级码}.json.gz     该县的乡镇边界 + 村点位
+ *   prov/{省码}.json.gz        该省地市边界 + 省会编码
+ *   counties/{省码}.json.gz    该省区县边界 + 省府/市府驻地编码
+ *   towns/{县级码}.json.gz     该县乡镇边界 + 乡镇村点数 + 县城所在乡镇编码（不含村点坐标）
+ *   villages/{县级码}.json.gz  该县村点位（仅选中乡镇时按需加载）
  *   catalog.json.gz            省 / 市 / 县目录（供启动、面板与搜索）
  *   towns-index.json.gz        乡镇索引 [编码, 名称]（搜索用，后台加载）
  *
@@ -48,6 +50,11 @@ function simplifyFeature(rawPolys, tol) {
 }
 
 /** 要素元组：[code, name, parent, lon, lat, area, polys] */
+/** 点是否落在某组多边形（MultiPolygon）内。 */
+function containsPoint(rawPolys, pt) {
+  return rawPolys.some((poly) => pointInPolygon(pt[0], pt[1], poly));
+}
+// townTuples 末尾带一个村点数，用于面板列表统计但不用加载村点坐标
 function toTuple(node, parent, rawPolys, tol) {
   const polys = simplifyFeature(rawPolys, tol);
   const area = Math.round(multiAreaKm2(rawPolys) * 10) / 10;
@@ -100,14 +107,49 @@ for (const prov of provinces) {
         catalog.push([county.code, county.name, 2, child.code, ...roundCenter(county.center ?? interiorPoint(simplifyFeature(county.rawPolys, TOL_COUNTY)))]);
       }
     } else {
-      // 省直辖县级单位
+      // 省直辖县级单位 / 直辖市区
       countyTuples.push(toTuple(child, prov.code, child.rawPolys, TOL_COUNTY));
       catalog.push([child.code, child.name, 2, prov.code, ...roundCenter(child.center ?? interiorPoint(simplifyFeature(child.rawPolys, TOL_COUNTY)))]);
     }
   }
-  const res = writeGz(path.join(OUT, "prov", `${prov.code}.json.gz`), { c: cityTuples, x: countyTuples });
-  add(res);
-  bundleStats.push({ code: prov.code, name: prov.name, cities: cityTuples.length, counties: countyTuples.length, rawKB: (res.raw / 1024) | 0, gzKB: (res.gz / 1024) | 0 });
+
+  // 政府驻地：省府所在市 / 省府所在区县 / 各市府所在区县（看上级中心点落在哪个下级多边形内）
+  let seatCity = null;
+  let seatCounty = null;
+  const citySeatCounty = {};
+  if (prov.center) {
+    for (const child of prov.children) {
+      if (child.isCity) {
+        if (!seatCity && containsPoint(child.rawPolys, prov.center)) seatCity = child.code;
+        if (child.center && !citySeatCounty[child.code]) {
+          const seat = (child.children ?? []).find((county) => containsPoint(county.rawPolys, child.center));
+          if (seat) citySeatCounty[child.code] = seat.code;
+        }
+      } else if (!seatCounty && containsPoint(child.rawPolys, prov.center)) {
+        seatCounty = child.code;
+      }
+    }
+    if (!seatCounty) {
+      for (const child of prov.children) {
+        if (!child.isCity) continue;
+        const seat = (child.children ?? []).find((county) => containsPoint(county.rawPolys, prov.center));
+        if (seat) {
+          seatCounty = seat.code;
+          break;
+        }
+      }
+    }
+  }
+
+  const cityRes = writeGz(path.join(OUT, "prov", `${prov.code}.json.gz`), { c: cityTuples, sc: seatCity });
+  add(cityRes);
+  const countyRes = writeGz(path.join(OUT, "counties", `${prov.code}.json.gz`), {
+    x: countyTuples,
+    sx: seatCounty,
+    cx: citySeatCounty,
+  });
+  add(countyRes);
+  bundleStats.push({ code: prov.code, name: prov.name, cities: cityTuples.length, counties: countyTuples.length, rawKB: ((cityRes.raw + countyRes.raw) / 1024) | 0, gzKB: ((cityRes.gz + countyRes.gz) / 1024) | 0 });
 }
 
 // 乡镇数据（缓存存在才处理）
@@ -116,6 +158,8 @@ let townFiles = 0;
 let townMissing = 0;
 let villageTotal = 0;
 let townTotal = 0;
+let seatFallback = 0;
+let seatMissing = 0;
 const missing = [];
 
 function readTownZip(unitCode) {
@@ -169,19 +213,9 @@ for (const unit of leafUnits) {
 
   const tol = spanTolerance(raw.map((r) => r.polys));
 
-  const townTuples = [];
-  for (const t of raw) {
-    const polys = simplifyPolys(t.polys, tol);
-    if (!polys.length) continue;
-    const area = Math.round(multiAreaKm2(t.polys) * 10) / 10;
-    const center = roundCenter(interiorPoint(polys));
-    townTuples.push([t.code, t.name, unit.code, center[0], center[1], area, polys]);
-    catalog.push([t.code, t.name, 3, unit.code, center[0], center[1]]);
-  }
-
   // 村点位归属乡镇：锐多宝的乡镇界多为 2020 年前后的旧称（如“城区街道办事处”“锡城镇”），
   // 村点属性 xiang 是较新的街道名（如“宝华街道”），名称对不上时按点位落在哪个乡镇多边形里归。
-  const townNameSet = new Set(townTuples.map((t) => t[1]));
+  const townNameSet = new Set(raw.map((t) => t.name));
   const pickTown = (lon, lat, xiang) => {
     if (townNameSet.has(xiang)) return xiang;
     for (const t of raw) {
@@ -225,13 +259,47 @@ for (const unit of leafUnits) {
       /* 村点解析失败不影响乡镇边界 */
     }
   }
+
+  const counts = new Map();
+  for (const v of villages) counts.set(v[1], (counts.get(v[1]) ?? 0) + 1);
+
+  const townTuples = [];
+  const centers = new Map();
+  for (const t of raw) {
+    const polys = simplifyPolys(t.polys, tol);
+    if (!polys.length) continue;
+    const area = Math.round(multiAreaKm2(t.polys) * 10) / 10;
+    const center = roundCenter(interiorPoint(polys));
+    centers.set(t.code, center);
+    townTuples.push([t.code, t.name, unit.code, center[0], center[1], area, polys, counts.get(t.name) ?? 0]);
+    catalog.push([t.code, t.name, 3, unit.code, center[0], center[1]]);
+  }
   if (!townTuples.length) {
     townMissing += 1;
     missing.push(unit.code);
     continue;
   }
-  const res = writeGz(path.join(OUT, "towns", `${unit.code}.json.gz`), { t: townTuples, v: villages });
-  add(res);
+
+  // 县城所在乡镇：县政府驻地（县级中心点）落在哪个乡镇多边形内
+  const seatPoint = unit.center ?? interiorPoint(simplifyFeature(unit.rawPolys, TOL_COUNTY));
+  let seatTown = raw.find((t) => containsPoint(t.polys, seatPoint))?.code ?? null;
+  if (!seatTown) {
+    let bestD = 0.35 * 0.35;
+    for (const t of raw) {
+      const c = centers.get(t.code);
+      if (!c) continue;
+      const d = (c[0] - seatPoint[0]) ** 2 + (c[1] - seatPoint[1]) ** 2;
+      if (d < bestD) {
+        bestD = d;
+        seatTown = t.code;
+      }
+    }
+    if (seatTown) seatFallback += 1;
+    else seatMissing += 1;
+  }
+
+  add(writeGz(path.join(OUT, "towns", `${unit.code}.json.gz`), { t: townTuples, s: seatTown }));
+  add(writeGz(path.join(OUT, "villages", `${unit.code}.json.gz`), { v: villages }));
   townFiles += 1;
   townTotal += townTuples.length;
   villageTotal += villages.length;
@@ -246,6 +314,7 @@ add(writeGz(path.join(OUT, "catalog.json.gz"), { n: baseCatalog }));
 add(writeGz(path.join(OUT, "towns-index.json.gz"), { t: townIndex }));
 
 console.log(`乡镇分片: ${townFiles} 个县，${townTotal} 个乡镇，${villageTotal} 个村点；缺失 ${townMissing}`);
+console.log(`县城所在乡镇: 直接命中 ${townFiles - seatFallback - seatMissing}，最近兜底 ${seatFallback}，未找到 ${seatMissing}`);
 if (missing.length) console.log(`缺失示例: ${missing.slice(0, 20).join(", ")}${missing.length > 20 ? " …" : ""}`);
 bundleStats.sort((a, b) => b.gzKB - a.gzKB);
 console.log("省分片大小 Top 8 (raw/gz KB):");

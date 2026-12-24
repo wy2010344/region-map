@@ -12,9 +12,9 @@ import {
   getCatalogChildren,
   getCatalogNode,
   getLoadedFeature,
-  getTownBundle,
   getTownVillages,
   isTownIndexLoaded,
+  isVillagesLoaded,
   useDataVersion,
 } from "@/lib/data";
 import type { CatalogNode, Level } from "@/lib/types";
@@ -193,10 +193,10 @@ function SelectedBody({
         }
       : null;
 
-  const townBundle = node.level === 3 && node.parent ? getTownBundle(node.parent) : undefined;
+  const villagesReady = node.level !== 3 || (!!node.parent && isVillagesLoaded(node.parent));
   const villages = useMemo(
     () => (node.level === 3 && node.parent ? getTownVillages(node.parent, node.name) : []),
-    [node.level, node.parent, node.name, townBundle],
+    [node.level, node.parent, node.name, dataVersion],
   );
   const q = filter.trim();
   const filteredVillages = q ? villages.filter((v) => v.name.includes(q) || v.town.includes(q)) : villages;
@@ -205,7 +205,9 @@ function SelectedBody({
   const townIndexReady = isTownIndexLoaded();
   const subValue =
     node.level === 3
-      ? `${villages.length} 个`
+      ? villagesReady
+        ? `${villages.length} 个`
+        : "…"
       : children.length
         ? `${children.length} 个${CHILD_UNIT[children[0]!.level]}`
         : node.level === 2 && !townIndexReady
@@ -283,14 +285,20 @@ function SelectedBody({
           <div className="flex items-center justify-between gap-2">
             <h3 className="text-[11px] font-semibold uppercase tracking-wider text-faint">村 / 社区点位</h3>
             <span className="text-[11px] text-faint">
-              {q ? `${filteredVillages.length} / ${villages.length}` : `共 ${villages.length} 个`}
+              {q
+                ? `${filteredVillages.length} / ${villages.length}`
+                : villagesReady
+                  ? `共 ${villages.length} 个`
+                  : "…"}
             </span>
           </div>
           {villages.length > 6 && (
             <FilterInput value={filter} onChange={setFilter} placeholder="筛选村名" />
           )}
           {villages.length === 0 ? (
-            <p className="mt-2 text-[12px] text-faint">该乡镇暂无村点位数据。</p>
+            <p className="mt-2 text-[12px] text-faint">
+              {villagesReady ? "该乡镇暂无村点位数据。" : "正在加载村点…"}
+            </p>
           ) : filteredVillages.length === 0 ? (
             <p className="mt-2 text-[12px] text-faint">没有匹配的村。</p>
           ) : (

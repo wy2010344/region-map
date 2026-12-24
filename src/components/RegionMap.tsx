@@ -31,6 +31,7 @@ import {
 } from "@/lib/geo";
 import {
   ensureCatalog,
+  ensureCounties,
   ensureProvince,
   ensureProvinces,
   ensureTowns,
@@ -140,6 +141,19 @@ const GeoPaths = memo(function GeoPaths({
   const deepestLevel: Level = showTowns ? 3 : showCounties ? 2 : showCities ? 1 : 0;
   const decorPath = useMemo(() => (decor ? polysToPath(decor) : null), [decor]);
 
+  // 当前层级要特殊着色的政府驻地：市级看省会，县级看省府/市府所在区县，镇级看县城所在乡镇
+  const seatCodes = new Set<string>();
+  if (showTowns) {
+    for (const b of townBundles) if (b.seatTown) seatCodes.add(b.seatTown);
+  } else if (showCounties) {
+    for (const b of bundles) {
+      if (b.seatCounty) seatCodes.add(b.seatCounty);
+      for (const code of Object.values(b.citySeatCounty)) seatCodes.add(code);
+    }
+  } else if (showCities) {
+    for (const b of bundles) if (b.seatCity) seatCodes.add(b.seatCity);
+  }
+
   const renderPath = (f: Feature, layer: "prov" | "city" | "county" | "town") => (
     <path
       key={f.code}
@@ -147,6 +161,7 @@ const GeoPaths = memo(function GeoPaths({
       data-code={f.code}
       data-level={layer}
       data-selected={f.code === selectedCode ? "true" : undefined}
+      data-seat={seatCodes.has(f.code) ? "true" : undefined}
       className={`map-path map-${layer}`}
       onClick={(e) => {
         e.stopPropagation();
@@ -234,31 +249,30 @@ const Annotations = memo(function Annotations({
   const bundles = getProvinceBundles();
   const townBundles = getTownBundles();
 
-  // 当前最深层级用于标注；一旦进入市县 / 镇乡层级，就不再退回省名标注
+  // 只标当前层级的地名：镇级不出现县名，县级不出现省名，市级不出现省名
   const { labelFeatures, labelLevel } = useMemo(() => {
-    if (!showCities && !showCounties && !showTowns) {
+    if (showTowns) {
       return {
-        labelFeatures: provinces.filter((f) => boundsIntersect(f.bounds, view)),
-        labelLevel: 0 as Level,
+        labelFeatures: townBundles.flatMap((b) => b.towns).filter((f) => boundsIntersect(f.bounds, view)),
+        labelLevel: 3 as Level,
       };
     }
-    const cityFeatures = bundles.flatMap((b) => b.cities).filter((f) => boundsIntersect(f.bounds, view));
-    const countyFeatures = bundles.flatMap((b) => b.counties).filter((f) => boundsIntersect(f.bounds, view));
-    const townFeatures = townBundles.flatMap((b) => b.towns).filter((f) => boundsIntersect(f.bounds, view));
-    if (showTowns && townFeatures.length)
-      return { labelFeatures: townFeatures, labelLevel: 3 as Level };
-    if (showTowns) {
-      // 乡镇数据还没到时先用县级名占位，但绝不回落到省名
-      if (countyFeatures.length) return { labelFeatures: countyFeatures, labelLevel: 2 as Level };
-      if (cityFeatures.length) return { labelFeatures: cityFeatures, labelLevel: 1 as Level };
-      return { labelFeatures: [] as Feature[], labelLevel: 3 as Level };
-    }
     if (showCounties) {
-      if (countyFeatures.length) return { labelFeatures: countyFeatures, labelLevel: 2 as Level };
-      if (cityFeatures.length) return { labelFeatures: cityFeatures, labelLevel: 1 as Level };
-      return { labelFeatures: [] as Feature[], labelLevel: 2 as Level };
+      return {
+        labelFeatures: bundles.flatMap((b) => b.counties).filter((f) => boundsIntersect(f.bounds, view)),
+        labelLevel: 2 as Level,
+      };
     }
-    return { labelFeatures: cityFeatures, labelLevel: 1 as Level };
+    if (showCities) {
+      return {
+        labelFeatures: bundles.flatMap((b) => b.cities).filter((f) => boundsIntersect(f.bounds, view)),
+        labelLevel: 1 as Level,
+      };
+    }
+    return {
+      labelFeatures: provinces.filter((f) => boundsIntersect(f.bounds, view)),
+      labelLevel: 0 as Level,
+    };
   }, [dataVersion, view, showTowns, showCounties, showCities, provinces, bundles, townBundles]);
 
   // 选中的乡镇：显示其下辖村 / 社区点位
@@ -345,8 +359,8 @@ const Annotations = memo(function Annotations({
       return null;
     };
 
-    // 深层层级下不再显示选中的省名（选中的市 / 县 / 乡镇仍保留定位标注）
-    if (selected && (selected.level > 0 || labelLevel === 0)) {
+    // 只固定显示当前层级或更深的选中项：镇级不显示选中的县名，县级不显示选中的市名，市级不显示选中的省名
+    if (selected && (labelLevel === 0 || selected.level >= labelLevel)) {
       const text = selected.level === 0 ? shortProvinceName(selected.name) : selected.name;
       const place = tryPlace(selected, text, true);
       if (place) out.push({ f: selected, text, place, selected: true, fs: fontSize });
@@ -557,6 +571,13 @@ export const MapView = forwardRef<MapHandle, MapViewProps>(function MapView(
         for (const p of getProvinces()) {
           if (boundsIntersect(p.bounds, loadBox)) {
             void ensureProvince(p.code).catch(() => {});
+          }
+        }
+      }
+      if (span <= COUNTY_SPAN) {
+        for (const p of getProvinces()) {
+          if (boundsIntersect(p.bounds, loadBox)) {
+            void ensureCounties(p.code).catch(() => {});
           }
         }
       }
@@ -955,16 +976,24 @@ export const MapView = forwardRef<MapHandle, MapViewProps>(function MapView(
         </button>
       </div>
 
-      {/* 比例尺 */}
-      {scale && (
-        <div className="pointer-events-none absolute bottom-3 left-3 z-10 rounded-md border border-line bg-surface/90 px-2 py-1 shadow-sm">
-          <div className="mb-0.5 flex items-center justify-between gap-2 text-[10px] text-muted">
-            <span>0</span>
-            <span>{scale.label}</span>
+      {/* 驻地着色图例 + 比例尺 */}
+      <div className="pointer-events-none absolute bottom-3 left-3 z-10 flex flex-col items-start gap-1.5">
+        {showCities && (
+          <div className="flex items-center gap-1.5 rounded-md border border-line bg-surface/90 px-2 py-1 text-[10.5px] text-muted shadow-sm">
+            <span className="inline-block h-2.5 w-2.5 rounded-[2px] border border-line-strong bg-[var(--map-fill-seat)]" />
+            {showTowns ? "县府驻地" : showCounties ? "政府驻地" : "省会"}
           </div>
-          <div className="h-[3px] border-x border-b border-ink/70" style={{ width: Math.round(scale.px) }} />
-        </div>
-      )}
+        )}
+        {scale && (
+          <div className="rounded-md border border-line bg-surface/90 px-2 py-1 shadow-sm">
+            <div className="mb-0.5 flex items-center justify-between gap-2 text-[10px] text-muted">
+              <span>0</span>
+              <span>{scale.label}</span>
+            </div>
+            <div className="h-[3px] border-x border-b border-ink/70" style={{ width: Math.round(scale.px) }} />
+          </div>
+        )}
+      </div>
 
       <div className="pointer-events-none absolute bottom-3 right-3 z-10 hidden rounded-md bg-surface/85 px-2 py-1 text-[10.5px] text-faint sm:block">
         拖动平移 · 滚轮 / 双指缩放 · 点击区域放大

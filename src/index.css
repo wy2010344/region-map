@@ -31,6 +31,7 @@
 
   /* 地图配色（浅色） */
   --map-fill: #e8e2d4;
+  --map-fill-seat: #f0d4c1;
   --map-fill-hover: #f2e3b6;
   --map-fill-selected: #f4d88c;
   --map-stroke-prov: #b4aa98;
@@ -75,6 +76,7 @@
 
   /* 地图配色（深色） */
   --map-fill: #26241f;
+  --map-fill-seat: #46301f;
   --map-fill-hover: #3c3627;
   --map-fill-selected: #4a3d22;
   --map-stroke-prov: #4f4a40;
@@ -139,6 +141,10 @@ body {
   fill: var(--map-fill);
   vector-effect: non-scaling-stroke;
   cursor: pointer;
+}
+
+.map-path[data-seat="true"] {
+  fill: var(--map-fill-seat);
 }
 
 .map-path:hover {

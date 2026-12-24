@@ -9,6 +9,7 @@ import {
   ensureProvinces,
   ensureTownIndex,
   ensureTowns,
+  ensureVillages,
   getCatalogNode,
   useDataVersion,
 } from "@/lib/data";
@@ -129,13 +130,16 @@ export default function App() {
     };
   }, []);
 
-  // 选中区县 / 乡镇时，顺手把所在县的乡镇包拉下来（面板里的村点数、村点列表依赖它）
+  // 选中区县时拉乡镇边界与村点数（面板用）；选中乡镇时才拉该县村点位（地图与村点列表用）
   useEffect(() => {
     if (!selectedCode) return;
     const node = getCatalogNode(selectedCode);
     if (!node) return;
     if (node.level === 2) void ensureTowns(node.code).catch(() => {});
-    else if (node.level === 3 && node.parent) void ensureTowns(node.parent).catch(() => {});
+    else if (node.level === 3 && node.parent) {
+      void ensureTowns(node.parent).catch(() => {});
+      void ensureVillages(node.parent).catch(() => {});
+    }
   }, [selectedCode, dataVersion]);
 
   /** 从搜索 / 面板 / 面包屑选择：更新 URL、选中、并飞到该区域。 */

@@ -80,18 +80,48 @@ interface ProvinceBundle {
   code: string;
   cities: Feature[];
   counties: Feature[];
+  citiesLoaded: boolean;
+  countiesLoaded: boolean;
+  /** 省会（省府所在市）编码。 */
+  seatCity: string | null;
+  /** 省府所在区县编码。 */
+  seatCounty: string | null;
+  /** 各市府所在区县：cityCode → countyCode。 */
+  citySeatCounty: Record<string, string>;
 }
 
 const featureByCode = new Map<string, Feature>();
 const bundles = new Map<string, ProvinceBundle>();
 const bundlePending = new Map<string, Promise<void>>();
+const countyPending = new Map<string, Promise<void>>();
 const townBundles = new Map<string, TownBundle & { code: string }>();
 const townPending = new Map<string, Promise<void>>();
+const villageBundles = new Map<string, Village[]>();
+const villagePending = new Map<string, Promise<void>>();
 const MAX_TOWN_BUNDLES = 48;
+const MAX_VILLAGE_BUNDLES = 8;
+
+function bundleOf(code: string): ProvinceBundle {
+  let b = bundles.get(code);
+  if (!b) {
+    b = {
+      code,
+      cities: [],
+      counties: [],
+      citiesLoaded: false,
+      countiesLoaded: false,
+      seatCity: null,
+      seatCounty: null,
+      citySeatCounty: {},
+    };
+    bundles.set(code, b);
+  }
+  return b;
+}
 
 function decodeFeature(t: RawFeatureTuple, level: Level): Feature {
-  const [code, name, parent, lon, lat, area, polys] = t;
-  return {
+  const [code, name, parent, lon, lat, area, polys, vc] = t;
+  const f: Feature = {
     code,
     name,
     level,
@@ -101,6 +131,8 @@ function decodeFeature(t: RawFeatureTuple, level: Level): Feature {
     bounds: boundsOf(polys),
     path: polysToPath(polys),
   };
+  if (vc != null) f.villageCount = vc;
+  return f;
 }
 
 export function ensureProvinces(): Promise<void> {
@@ -120,17 +152,20 @@ export function ensureProvinces(): Promise<void> {
   return provincesPending;
 }
 
+/** 地市边界 + 省会编码（进入市层级才加载，不含区县）。 */
 export function ensureProvince(code: string): Promise<void> {
-  if (bundles.has(code)) return Promise.resolve();
+  if (bundles.get(code)?.citiesLoaded) return Promise.resolve();
+  bundleOf(code);
   let p = bundlePending.get(code);
   if (!p) {
     p = (async () => {
-      const raw = await fetchGzJson<{ c: RawFeatureTuple[]; x: RawFeatureTuple[] }>(`prov/${code}.json.gz`);
+      const raw = await fetchGzJson<{ c: RawFeatureTuple[]; sc?: string | null }>(`prov/${code}.json.gz`);
       const cities = raw.c.map((t) => decodeFeature(t, 1));
-      const counties = raw.x.map((t) => decodeFeature(t, 2));
       for (const f of cities) featureByCode.set(f.code, f);
-      for (const f of counties) featureByCode.set(f.code, f);
-      bundles.set(code, { code, cities, counties });
+      const b = bundleOf(code);
+      b.cities = cities;
+      b.citiesLoaded = true;
+      b.seatCity = raw.sc ?? null;
       bump();
     })().finally(() => {
       bundlePending.delete(code);
@@ -140,6 +175,35 @@ export function ensureProvince(code: string): Promise<void> {
   return p;
 }
 
+/** 区县边界 + 省府/市府驻地编码（进入县层级才加载）。 */
+export function ensureCounties(code: string): Promise<void> {
+  if (bundles.get(code)?.countiesLoaded) return Promise.resolve();
+  bundleOf(code);
+  let p = countyPending.get(code);
+  if (!p) {
+    p = (async () => {
+      const raw = await fetchGzJson<{
+        x: RawFeatureTuple[];
+        sx?: string | null;
+        cx?: Record<string, string>;
+      }>(`counties/${code}.json.gz`);
+      const counties = raw.x.map((t) => decodeFeature(t, 2));
+      for (const f of counties) featureByCode.set(f.code, f);
+      const b = bundleOf(code);
+      b.counties = counties;
+      b.countiesLoaded = true;
+      b.seatCounty = raw.sx ?? null;
+      b.citySeatCounty = raw.cx ?? {};
+      bump();
+    })().finally(() => {
+      countyPending.delete(code);
+    });
+    countyPending.set(code, p);
+  }
+  return p;
+}
+
+/** 乡镇边界 + 各乡镇村点数（不含村点坐标，见 ensureVillages）。 */
 export function ensureTowns(code: string): Promise<void> {
   const existing = townBundles.get(code);
   if (existing) {
@@ -150,20 +214,13 @@ export function ensureTowns(code: string): Promise<void> {
   let p = townPending.get(code);
   if (!p) {
     p = (async () => {
-      const raw = await fetchGzJson<{ t: RawFeatureTuple[]; v: [string, string, number, number][] }>(
-        `towns/${code}.json.gz`,
-      );
-      const villages: Village[] = raw.v.map(([name, town, lon, lat]) => ({ name, town, lon, lat }));
-      const counts = new Map<string, number>();
-      for (const v of villages) counts.set(v.town, (counts.get(v.town) ?? 0) + 1);
-      const towns = raw.t.map((t) => {
-        const f = decodeFeature(t, 3);
+      const raw = await fetchGzJson<{ t: RawFeatureTuple[]; s?: string | null }>(`towns/${code}.json.gz`);
+      const towns = raw.t.map((t) => decodeFeature(t, 3));
+      for (const f of towns) {
         if (!f.parent) f.parent = code;
-        f.villageCount = counts.get(f.name) ?? 0;
         featureByCode.set(f.code, f);
-        return f;
-      });
-      townBundles.set(code, { code, towns, villages });
+      }
+      townBundles.set(code, { code, towns, seatTown: raw.s ?? null });
       while (townBundles.size > MAX_TOWN_BUNDLES) {
         const first = townBundles.keys().next().value as string | undefined;
         if (!first || first === code) break;
@@ -176,6 +233,38 @@ export function ensureTowns(code: string): Promise<void> {
     townPending.set(code, p);
   }
   return p;
+}
+
+/** 村点位按县分片，只有选中某个乡镇时才加载它所在县的村点。 */
+export function ensureVillages(code: string): Promise<void> {
+  const existing = villageBundles.get(code);
+  if (existing) {
+    villageBundles.delete(code);
+    villageBundles.set(code, existing);
+    return Promise.resolve();
+  }
+  let p = villagePending.get(code);
+  if (!p) {
+    p = (async () => {
+      const raw = await fetchGzJson<{ v: [string, string, number, number][] }>(`villages/${code}.json.gz`);
+      const villages: Village[] = raw.v.map(([name, town, lon, lat]) => ({ name, town, lon, lat }));
+      villageBundles.set(code, villages);
+      while (villageBundles.size > MAX_VILLAGE_BUNDLES) {
+        const first = villageBundles.keys().next().value as string | undefined;
+        if (!first || first === code) break;
+        villageBundles.delete(first);
+      }
+      bump();
+    })().finally(() => {
+      villagePending.delete(code);
+    });
+    villagePending.set(code, p);
+  }
+  return p;
+}
+
+export function isVillagesLoaded(code: string): boolean {
+  return villageBundles.has(code);
 }
 
 export function getProvinces(): Feature[] {
@@ -208,9 +297,11 @@ export function getTownBundle(code: string): (TownBundle & { code: string }) | u
 }
 
 export function getTownVillages(countyCode: string, townName: string): Village[] {
-  const b = townBundles.get(countyCode);
-  if (!b) return [];
-  return b.villages.filter((v) => v.town === townName);
+  const list = villageBundles.get(countyCode);
+  if (!list) return [];
+  villageBundles.delete(countyCode);
+  villageBundles.set(countyCode, list);
+  return list.filter((v) => v.town === townName);
 }
 
 /* ───────────────────────── 目录与搜索 ───────────────────────── */
@@ -361,12 +452,23 @@ export async function ensureFeatureLoaded(code: string): Promise<Feature | null>
   }
   const path = catalogPath(code);
   const prov = path.find((n) => n.level === 0);
-  if (node.level === 3) {
+  if (node.level === 1) {
+    if (prov) await ensureProvince(prov.code);
+  } else if (node.level === 2) {
+    if (prov) {
+      await ensureProvince(prov.code);
+      await ensureCounties(prov.code);
+    }
+  } else if (node.level === 3) {
     await ensureProvinces();
-    if (prov) await ensureProvince(prov.code);
-    if (node.parent) await ensureTowns(node.parent);
-  } else {
-    if (prov) await ensureProvince(prov.code);
+    if (prov) {
+      await ensureProvince(prov.code);
+      await ensureCounties(prov.code);
+    }
+    if (node.parent) {
+      await ensureTowns(node.parent);
+      await ensureVillages(node.parent).catch(() => {});
+    }
   }
   return getLoadedFeature(code) ?? null;
 }
