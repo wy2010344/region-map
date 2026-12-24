@@ -36,8 +36,8 @@ export function useDataVersion(): number {
   );
 }
 
-async function fetchGzJson<T>(path: string): Promise<T> {
-  const res = await fetch(`${DATA_BASE}${path}`);
+async function fetchGzJsonOnce<T>(path: string): Promise<T> {
+  const res = await fetch(`${DATA_BASE}${path}`, { signal: AbortSignal.timeout(25_000) });
   if (!res.ok) throw new Error(`加载失败（HTTP ${res.status}）：${path}`);
   const buf = await res.arrayBuffer();
   if (buf.byteLength < 2) throw new Error(`数据为空：${path}`);
@@ -52,6 +52,21 @@ async function fetchGzJson<T>(path: string): Promise<T> {
     return JSON.parse(await new Response(stream).text()) as T;
   }
   return JSON.parse(new TextDecoder().decode(buf)) as T;
+}
+
+/** 取分片：网络抖动 / 超时自动重试（4xx 不重试）。 */
+async function fetchGzJson<T>(path: string): Promise<T> {
+  let lastErr: unknown;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      return await fetchGzJsonOnce<T>(path);
+    } catch (err) {
+      lastErr = err;
+      if (err instanceof Error && /HTTP 4\d\d/.test(err.message)) throw err;
+      if (attempt < 2) await new Promise((r) => setTimeout(r, 400 + attempt * 700));
+    }
+  }
+  throw lastErr instanceof Error ? lastErr : new Error(`加载失败：${path}`);
 }
 
 /* ───────────────────────── 要素缓存 ───────────────────────── */

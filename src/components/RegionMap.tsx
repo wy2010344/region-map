@@ -600,35 +600,41 @@ export const MapView = forwardRef<MapHandle, MapViewProps>(function MapView(
     setCameraState(cam);
   }, [dataVersion, size, deferInitialFit]);
 
-  // 按视野与层级加载分片
+  // 按视野与层级加载分片；相机停稳一小会儿后再拉，避免飞行动画途经的省份被顺手加载
   useEffect(() => {
     if (size.w < 20 || size.h < 20 || !isProvincesLoaded()) return;
-    const span = visibleLonSpan(camera, size.w);
-    const vb = viewBounds(camera, size);
-    const padX = (vb.maxLon - vb.minLon) * 0.2;
-    const padY = (vb.maxLat - vb.minLat) * 0.2;
-    const loadBox = {
-      minLon: vb.minLon - padX,
-      maxLon: vb.maxLon + padX,
-      minLat: vb.minLat - padY,
-      maxLat: vb.maxLat + padY,
-    };
-    if (span <= CITY_SPAN) {
-      for (const p of getProvinces()) {
-        if (boundsIntersect(p.bounds, loadBox)) {
-          void ensureProvince(p.code).catch(() => {});
-        }
-      }
-    }
-    if (span <= TOWN_SPAN) {
-      for (const b of getProvinceBundles()) {
-        for (const county of b.counties) {
-          if (boundsIntersect(county.bounds, loadBox)) {
-            void ensureTowns(county.code).catch(() => {});
+    const timer = window.setTimeout(() => {
+      const cam = cameraRef.current;
+      const sz = sizeRef.current;
+      if (sz.w < 20 || sz.h < 20) return;
+      const span = visibleLonSpan(cam, sz.w);
+      const vb = viewBounds(cam, sz);
+      const padX = (vb.maxLon - vb.minLon) * 0.2;
+      const padY = (vb.maxLat - vb.minLat) * 0.2;
+      const loadBox = {
+        minLon: vb.minLon - padX,
+        maxLon: vb.maxLon + padX,
+        minLat: vb.minLat - padY,
+        maxLat: vb.maxLat + padY,
+      };
+      if (span <= CITY_SPAN) {
+        for (const p of getProvinces()) {
+          if (boundsIntersect(p.bounds, loadBox)) {
+            void ensureProvince(p.code).catch(() => {});
           }
         }
       }
-    }
+      if (span <= TOWN_SPAN) {
+        for (const b of getProvinceBundles()) {
+          for (const county of b.counties) {
+            if (boundsIntersect(county.bounds, loadBox)) {
+              void ensureTowns(county.code).catch(() => {});
+            }
+          }
+        }
+      }
+    }, 180);
+    return () => window.clearTimeout(timer);
   }, [camera.lon, camera.lat, camera.zoom, size.w, size.h, dataVersion]);
 
   /* ───────────── 相机操作 ───────────── */
