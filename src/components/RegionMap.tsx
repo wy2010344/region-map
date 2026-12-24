@@ -12,19 +12,14 @@ import { CornersOut, Minus, Plus, SpinnerGap } from "@phosphor-icons/react";
 import {
   BASE,
   WORLD_AT_Z0,
-  bearingDeg,
-  bearingLabel,
   boundsIntersect,
   clamp,
-  distanceKm,
   fitBoundsCamera,
-  formatDistance,
   invMercX,
   invMercY,
   mercX,
   mercY,
   polysToPath,
-  projectScreen,
   shortProvinceName,
   unionBounds,
   villageKey,
@@ -39,7 +34,6 @@ import {
   ensureProvince,
   ensureProvinces,
   ensureTowns,
-  getCatalogNode,
   getDecor,
   getLoadedFeature,
   getProvinceBundles,
@@ -49,7 +43,7 @@ import {
   isProvincesLoaded,
   useDataVersion,
 } from "@/lib/data";
-import type { Bounds, Feature, Level, Village } from "@/lib/types";
+import type { Bounds, Feature, Level } from "@/lib/types";
 
 const MIN_ZOOM = 2.6;
 const MAX_ZOOM = 14.8;
@@ -57,8 +51,6 @@ const MAX_ZOOM = 14.8;
 const CITY_SPAN = 34;
 const COUNTY_SPAN = 6.5;
 const TOWN_SPAN = 2.4;
-
-const LEVEL_NAMES: Record<Level, string> = { 0: "省级", 1: "地市", 2: "区县", 3: "乡镇" };
 
 function padFor(size: { w: number; h: number }, bottomInset = 0): Padding {
   const base =
@@ -128,7 +120,6 @@ interface GeoPathsProps {
   showTowns: boolean;
   selectedCode: string | null;
   onFeatureClick: (code: string, feature: Feature, clientX: number, clientY: number) => void;
-  onFeatureHover: (code: string | null) => void;
 }
 
 const GeoPaths = memo(function GeoPaths({
@@ -139,7 +130,6 @@ const GeoPaths = memo(function GeoPaths({
   showTowns,
   selectedCode,
   onFeatureClick,
-  onFeatureHover,
 }: GeoPathsProps) {
   void dataVersion;
   const provinces = getProvinces();
@@ -162,8 +152,6 @@ const GeoPaths = memo(function GeoPaths({
         e.stopPropagation();
         onFeatureClick(f.code, f, e.clientX, e.clientY);
       }}
-      onPointerEnter={() => onFeatureHover(f.code)}
-      onPointerLeave={() => onFeatureHover(null)}
     />
   );
 
@@ -246,16 +234,32 @@ const Annotations = memo(function Annotations({
   const bundles = getProvinceBundles();
   const townBundles = getTownBundles();
 
-  // 当前最深层级用于标注
+  // 当前最深层级用于标注；一旦进入市县 / 镇乡层级，就不再退回省名标注
   const { labelFeatures, labelLevel } = useMemo(() => {
+    if (!showCities && !showCounties && !showTowns) {
+      return {
+        labelFeatures: provinces.filter((f) => boundsIntersect(f.bounds, view)),
+        labelLevel: 0 as Level,
+      };
+    }
     const cityFeatures = bundles.flatMap((b) => b.cities).filter((f) => boundsIntersect(f.bounds, view));
     const countyFeatures = bundles.flatMap((b) => b.counties).filter((f) => boundsIntersect(f.bounds, view));
     const townFeatures = townBundles.flatMap((b) => b.towns).filter((f) => boundsIntersect(f.bounds, view));
-    if (showTowns && townFeatures.length) return { labelFeatures: townFeatures, labelLevel: 3 as Level };
-    if (showCounties && countyFeatures.length) return { labelFeatures: countyFeatures, labelLevel: 2 as Level };
-    if (showCities && cityFeatures.length) return { labelFeatures: cityFeatures, labelLevel: 1 as Level };
-    return { labelFeatures: provinces.filter((f) => boundsIntersect(f.bounds, view)), labelLevel: 0 as Level };
-  }, [dataVersion, view, showTowns, showCounties, showCities]);
+    if (showTowns && townFeatures.length)
+      return { labelFeatures: townFeatures, labelLevel: 3 as Level };
+    if (showTowns) {
+      // 乡镇数据还没到时先用县级名占位，但绝不回落到省名
+      if (countyFeatures.length) return { labelFeatures: countyFeatures, labelLevel: 2 as Level };
+      if (cityFeatures.length) return { labelFeatures: cityFeatures, labelLevel: 1 as Level };
+      return { labelFeatures: [] as Feature[], labelLevel: 3 as Level };
+    }
+    if (showCounties) {
+      if (countyFeatures.length) return { labelFeatures: countyFeatures, labelLevel: 2 as Level };
+      if (cityFeatures.length) return { labelFeatures: cityFeatures, labelLevel: 1 as Level };
+      return { labelFeatures: [] as Feature[], labelLevel: 2 as Level };
+    }
+    return { labelFeatures: cityFeatures, labelLevel: 1 as Level };
+  }, [dataVersion, view, showTowns, showCounties, showCities, provinces, bundles, townBundles]);
 
   // 选中的乡镇：显示其下辖村 / 社区点位
   const townVillageData = useMemo(() => {
@@ -264,11 +268,6 @@ const Annotations = memo(function Annotations({
     if (!villages.length) return null;
     return { villages, center: selected.center };
   }, [selected, dataVersion]);
-
-  const selectedVillage: Village | null = useMemo(() => {
-    if (!townVillageData || !selectedVillageKey) return null;
-    return townVillageData.villages.find((v) => villageKey(v) === selectedVillageKey) ?? null;
-  }, [townVillageData, selectedVillageKey]);
 
   // 村点标签避让：选中村优先，其余按顺序只保留不互相压住的标签（点本身全部保留）
   const villageMarks = useMemo(() => {
@@ -346,7 +345,8 @@ const Annotations = memo(function Annotations({
       return null;
     };
 
-    if (selected) {
+    // 深层层级下不再显示选中的省名（选中的市 / 县 / 乡镇仍保留定位标注）
+    if (selected && (selected.level > 0 || labelLevel === 0)) {
       const text = selected.level === 0 ? shortProvinceName(selected.name) : selected.name;
       const place = tryPlace(selected, text, true);
       if (place) out.push({ f: selected, text, place, selected: true, fs: fontSize });
@@ -362,44 +362,8 @@ const Annotations = memo(function Annotations({
     return out;
   }, [labelFeatures, labelLevel, selected, showLabels, s, worldPx, villageMarks]);
 
-  // 选中要素到上级中心的连线
-  const parentLine = useMemo(() => {
-    if (!selected || !selected.parent) return null;
-    const parent = getCatalogNode(selected.parent);
-    if (!parent) return null;
-    const a = [mercX(parent.center[0]) * BASE, mercY(parent.center[1]) * BASE] as const;
-    const b = [mercX(selected.center[0]) * BASE, mercY(selected.center[1]) * BASE] as const;
-    if (Math.hypot(b[0] - a[0], b[1] - a[1]) < 1) return null;
-    return {
-      a,
-      b,
-      mid: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2] as const,
-      text: `直线 ${formatDistance(distanceKm(parent.center, selected.center))} · ${bearingLabel(
-        bearingDeg(parent.center, selected.center),
-      )}`,
-    };
-  }, [selected, dataVersion]);
-
   return (
     <>
-      {parentLine && (
-        <g className="pointer-events-none">
-          <line
-            x1={parentLine.a[0]}
-            y1={parentLine.a[1]}
-            x2={parentLine.b[0]}
-            y2={parentLine.b[1]}
-            className="map-link"
-            vectorEffect="non-scaling-stroke"
-          />
-          <g transform={`translate(${parentLine.mid[0].toFixed(1)} ${parentLine.mid[1].toFixed(1)}) scale(${invS.toFixed(8)})`}>
-            <text y={-7} textAnchor="middle" fontSize={11} fontWeight={600} className="map-link-text">
-              {parentLine.text}
-            </text>
-          </g>
-        </g>
-      )}
-
       {townVillageData && (
         <g>
           {[...villageMarks]
@@ -433,33 +397,6 @@ const Annotations = memo(function Annotations({
                 )}
               </g>
             ))}
-        </g>
-      )}
-
-      {selectedVillage && townVillageData && (
-        <g className="pointer-events-none">
-          {(() => {
-            const a = [mercX(townVillageData.center[0]) * BASE, mercY(townVillageData.center[1]) * BASE] as const;
-            const b = [mercX(selectedVillage.lon) * BASE, mercY(selectedVillage.lat) * BASE] as const;
-            const mid = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2] as const;
-            return (
-              <>
-                <line
-                  x1={a[0]}
-                  y1={a[1]}
-                  x2={b[0]}
-                  y2={b[1]}
-                  className="map-link"
-                  vectorEffect="non-scaling-stroke"
-                />
-                <g transform={`translate(${mid[0].toFixed(1)} ${mid[1].toFixed(1)}) scale(${invS.toFixed(8)})`}>
-                  <text y={-7} textAnchor="middle" fontSize={11} fontWeight={600} className="map-link-text">
-                    {formatDistance(distanceKm(townVillageData.center, [selectedVillage.lon, selectedVillage.lat]))}
-                  </text>
-                </g>
-              </>
-            );
-          })()}
         </g>
       )}
 
@@ -502,7 +439,6 @@ export const MapView = forwardRef<MapHandle, MapViewProps>(function MapView(
   const sizeRef = useRef(size);
   const [camera, setCameraState] = useState<Camera>({ lon: 104.5, lat: 35.5, zoom: 4 });
   const cameraRef = useRef(camera);
-  const [hoverCode, setHoverCode] = useState<string | null>(null);
   const [bootError, setBootError] = useState<string | null>(null);
   const [retryTick, setRetryTick] = useState(0);
   const initedRef = useRef(false);
@@ -730,7 +666,6 @@ export const MapView = forwardRef<MapHandle, MapViewProps>(function MapView(
     pointers.current.set(e.pointerId, p);
     movedRef.current = false;
     cancelAnim();
-    setHoverCode(null);
     if (pointers.current.size === 1) {
       dragRef.current = { x: p.x, y: p.y, cam: cameraRef.current };
       pinchRef.current = null;
@@ -751,7 +686,6 @@ export const MapView = forwardRef<MapHandle, MapViewProps>(function MapView(
       };
       dragRef.current = null;
       movedRef.current = true;
-      setHoverCode(null);
     }
   };
 
@@ -786,7 +720,6 @@ export const MapView = forwardRef<MapHandle, MapViewProps>(function MapView(
     if (!movedRef.current) {
       if (Math.hypot(dx, dy) <= 4) return;
       movedRef.current = true;
-      setHoverCode(null);
       try {
         svgRef.current?.setPointerCapture(e.pointerId);
       } catch {
@@ -847,10 +780,6 @@ export const MapView = forwardRef<MapHandle, MapViewProps>(function MapView(
     [focusFeatureAt, onSelectFeature],
   );
 
-  const handleFeatureHover = useCallback((code: string | null) => {
-    setHoverCode(code);
-  }, []);
-
   const handleVillageClick = useCallback(
     (key: string) => {
       if (movedRef.current) return;
@@ -899,12 +828,6 @@ export const MapView = forwardRef<MapHandle, MapViewProps>(function MapView(
   else if (showCounties && countyCount === 0) loadingText = "正在加载区县边界…";
   else if (showCities && cityCount === 0) loadingText = "正在加载地市边界…";
 
-  const hoverFeature = hoverCode ? getLoadedFeature(hoverCode) : undefined;
-  const hoverPos =
-    hoverFeature && size.w > 0
-      ? projectScreen(camera, size, hoverFeature.center[0], hoverFeature.center[1])
-      : null;
-
   const scale = scaleBarOf(camera);
 
   return (
@@ -936,7 +859,6 @@ export const MapView = forwardRef<MapHandle, MapViewProps>(function MapView(
               showTowns={showTowns}
               selectedCode={selectedCode}
               onFeatureClick={handleFeatureClick}
-              onFeatureHover={handleFeatureHover}
             />
             <Annotations
               dataVersion={dataVersion}
@@ -977,22 +899,6 @@ export const MapView = forwardRef<MapHandle, MapViewProps>(function MapView(
         <div className="pointer-events-none absolute left-1/2 top-3 z-10 flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-line bg-surface/95 px-2.5 py-1 text-[11px] text-muted shadow-sm">
           <SpinnerGap size={13} className="animate-spin" />
           {loadingText}
-        </div>
-      )}
-
-      {/* 悬停提示 */}
-      {hoverFeature && hoverPos && size.w > 0 && (
-        <div
-          className="pointer-events-none absolute z-10 -translate-x-1/2 -translate-y-full whitespace-nowrap rounded-md bg-ink px-2 py-1 text-[11px] leading-none text-canvas shadow-md"
-          style={{
-            left: Math.min(Math.max(hoverPos[0], 96), Math.max(96, size.w - 96)),
-            top: Math.max(40, hoverPos[1] - 12),
-          }}
-        >
-          <span className="font-medium">{hoverFeature.name}</span>
-          <span className="ml-1.5 opacity-65">
-            {LEVEL_NAMES[hoverFeature.level]} · {hoverFeature.area} km² · 点击放大
-          </span>
         </div>
       )}
 
