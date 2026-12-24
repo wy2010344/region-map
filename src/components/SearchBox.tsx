@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { MagnifyingGlass, X } from "@phosphor-icons/react";
-import { isCatalogLoaded, searchCatalog, useDataVersion } from "@/lib/data";
+import { isCatalogLoaded, isTownIndexLoaded, searchCatalog, useDataVersion } from "@/lib/data";
 import type { Level } from "@/lib/types";
 import { cn } from "@/lib/cn";
 
@@ -26,6 +26,7 @@ export function SearchBox({ onPick }: { onPick: (code: string) => void }) {
   }, [q, dataVersion]);
   const activeIdx = Math.min(active, Math.max(0, hits.length - 1));
   const catalogReady = isCatalogLoaded();
+  const townIndexReady = isTownIndexLoaded();
 
   useEffect(() => {
     if (!open) return;
@@ -115,7 +116,7 @@ export function SearchBox({ onPick }: { onPick: (code: string) => void }) {
                     onPointerEnter={() => setActive(i)}
                     onClick={() => pick(h.node.code)}
                     className={cn(
-                      "flex w-full items-center gap-2 px-3 py-1.5 text-left transition-colors",
+                      "flex w-full items-center gap-1.5 px-3 py-1.5 text-left transition-colors",
                       i === activeIdx ? "bg-surface-mute" : "hover:bg-surface-mute",
                     )}
                   >
@@ -138,6 +139,11 @@ export function SearchBox({ onPick }: { onPick: (code: string) => void }) {
                 </li>
               ))}
             </ul>
+          )}
+          {q.trim() && catalogReady && !townIndexReady && hits.length > 0 && (
+            <div className="border-t border-line px-3 py-1.5 text-[11px] text-faint">
+              正在加载乡镇索引，稍后也能搜到乡镇…
+            </div>
           )}
         </div>
       )}

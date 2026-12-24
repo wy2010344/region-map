@@ -14,6 +14,7 @@ import {
   getLoadedFeature,
   getTownBundle,
   getTownVillages,
+  isTownIndexLoaded,
   useDataVersion,
 } from "@/lib/data";
 import type { CatalogNode, Level } from "@/lib/types";
@@ -138,7 +139,9 @@ function ChildRow({
   onSelectCode: (code: string) => void;
 }) {
   const feature = getLoadedFeature(child.code);
-  const dist = distanceKm(parent.center, child.center);
+  // 乡镇节点在索引里不带坐标，中心点取自已加载的边界要素
+  const center = feature?.center ?? (child.level === 3 ? null : child.center);
+  const dist = center ? distanceKm(parent.center, center) : null;
   return (
     <li>
       <button
@@ -150,7 +153,9 @@ function ChildRow({
         {feature?.villageCount != null && feature.villageCount > 0 && (
           <span className="shrink-0 text-[10.5px] text-faint">{feature.villageCount} 个村点</span>
         )}
-        <span className="shrink-0 font-mono text-[10.5px] tabular-nums text-faint">{formatDistance(dist)}</span>
+        {dist != null && (
+          <span className="shrink-0 font-mono text-[10.5px] tabular-nums text-faint">{formatDistance(dist)}</span>
+        )}
         <CaretRight size={11} className="shrink-0 text-faint transition-colors group-hover:text-ink" />
       </button>
     </li>
@@ -178,12 +183,15 @@ function SelectedBody({
   const path = catalogPath(node.code);
   const children = getCatalogChildren(node.code);
   const parent = node.parent ? getCatalogNode(node.parent) : undefined;
-  const parentRel = parent
-    ? {
-        dist: distanceKm(parent.center, node.center),
-        dir: bearingLabel(bearingDeg(parent.center, node.center)),
-      }
-    : null;
+  // 乡镇索引不带坐标：中心点用边界要素（加载后）或上级中心兜底；未加载时先留空
+  const center = feature?.center ?? (node.level === 3 ? null : node.center);
+  const parentRel =
+    parent && center
+      ? {
+          dist: distanceKm(parent.center, center),
+          dir: bearingLabel(bearingDeg(parent.center, center)),
+        }
+      : null;
 
   const townBundle = node.level === 3 && node.parent ? getTownBundle(node.parent) : undefined;
   const villages = useMemo(
@@ -194,12 +202,15 @@ function SelectedBody({
   const filteredVillages = q ? villages.filter((v) => v.name.includes(q) || v.town.includes(q)) : villages;
   const filteredChildren = q ? children.filter((c) => c.name.includes(q)) : children;
 
+  const townIndexReady = isTownIndexLoaded();
   const subValue =
     node.level === 3
       ? `${villages.length} 个`
       : children.length
         ? `${children.length} 个${CHILD_UNIT[children[0]!.level]}`
-        : "—";
+        : node.level === 2 && !townIndexReady
+          ? "…"
+          : "—";
 
   return (
     <div className="px-4 pt-3.5">
@@ -264,7 +275,7 @@ function SelectedBody({
           sub={parentRel ? `${parentRel.dir} · 直线` : undefined}
         />
         <Stat label={node.level === 3 ? "下辖村点" : "下级单位"} value={subValue} />
-        <Stat label="中心坐标" value={formatCoord(node.center)} />
+        <Stat label="中心坐标" value={center ? formatCoord(center) : "—"} />
       </dl>
 
       {node.level === 3 ? (
@@ -311,9 +322,11 @@ function SelectedBody({
                       >
                         {v.name}
                       </span>
-                      <span className="shrink-0 font-mono text-[10.5px] tabular-nums text-faint">
-                        {formatDistance(distanceKm(node.center, [v.lon, v.lat]))}
-                      </span>
+                      {center && (
+                        <span className="shrink-0 font-mono text-[10.5px] tabular-nums text-faint">
+                          {formatDistance(distanceKm(center, [v.lon, v.lat]))}
+                        </span>
+                      )}
                     </button>
                   </li>
                 );
@@ -335,7 +348,9 @@ function SelectedBody({
             <FilterInput value={filter} onChange={setFilter} placeholder="筛选下级名称" />
           )}
           {children.length === 0 ? (
-            <p className="mt-2 text-[12px] text-faint">暂无下级边界数据。</p>
+            <p className="mt-2 text-[12px] text-faint">
+              {node.level === 2 && !townIndexReady ? "正在加载乡镇列表…" : "暂无下级边界数据。"}
+            </p>
           ) : filteredChildren.length === 0 ? (
             <p className="mt-2 text-[12px] text-faint">没有匹配的下级单位。</p>
           ) : (

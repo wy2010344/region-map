@@ -7,6 +7,7 @@ import {
   ensureCatalog,
   ensureFeatureLoaded,
   ensureProvinces,
+  ensureTownIndex,
   ensureTowns,
   getCatalogNode,
   useDataVersion,
@@ -80,10 +81,14 @@ export default function App() {
   }, []);
   const bottomInset = isNarrow ? Math.round(Math.min(viewportH * 0.54, viewportH - 160)) : 0;
 
-  // 启动即并行拉目录与省级边界
+  // 启动即并行拉目录与省级边界；乡镇索引稍晚一点再后台加载，别跟首屏抢带宽
   useEffect(() => {
     void ensureCatalog().catch(() => {});
     void ensureProvinces().catch(() => {});
+    const timer = window.setTimeout(() => {
+      void ensureTownIndex().catch(() => {});
+    }, 350);
+    return () => window.clearTimeout(timer);
   }, []);
 
   // 深链 ?code=xxxxxx：目录与目标边界就绪后直接飞到该区域
@@ -95,6 +100,10 @@ export default function App() {
       try {
         await Promise.all([ensureProvinces(), ensureCatalog()]);
         if (cancelled) return;
+        if (!getCatalogNode(code) && /^\d{12}$/.test(code)) {
+          await ensureTownIndex();
+          if (cancelled) return;
+        }
         if (!getCatalogNode(code)) {
           setNotice(`链接里的编码 ${code} 不在行政区划目录中，已回到全国视图。`);
           setSelectedCode(null);

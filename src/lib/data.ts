@@ -200,16 +200,31 @@ export function getTownVillages(countyCode: string, townName: string): Village[]
 
 /* ───────────────────────── 目录与搜索 ───────────────────────── */
 
-let catalog: CatalogNode[] = [];
+let baseCatalog: CatalogNode[] = [];
+let townCatalog: CatalogNode[] = [];
 let catalogByCode = new Map<string, CatalogNode>();
 let catalogChildren = new Map<string, CatalogNode[]>();
 let catalogLoaded = false;
 let catalogPending: Promise<void> | null = null;
+let townIndexLoaded = false;
+let townIndexPending: Promise<void> | null = null;
 
+function registerNodes(nodes: CatalogNode[]) {
+  for (const n of nodes) {
+    catalogByCode.set(n.code, n);
+    const key = n.parent ?? "";
+    const list = catalogChildren.get(key);
+    if (list) list.push(n);
+    else catalogChildren.set(key, [n]);
+  }
+}
+
+/** 省 / 市 / 县目录（小而快，启动必需）。 */
 export function ensureCatalog(): Promise<void> {
   if (catalogLoaded) return Promise.resolve();
   if (!catalogPending) {
-    catalogPending = (async () => {
+    let p: Promise<void>;
+    p = (async () => {
       const raw = await fetchGzJson<{ n: [string, string, Level, string | null, number, number][] }>(
         "catalog.json.gz",
       );
@@ -220,29 +235,49 @@ export function ensureCatalog(): Promise<void> {
         parent: parent ?? null,
         center: [lon, lat],
       }));
-      const byCode = new Map<string, CatalogNode>();
-      const children = new Map<string, CatalogNode[]>();
-      for (const n of nodes) {
-        byCode.set(n.code, n);
-        const key = n.parent ?? "";
-        const list = children.get(key);
-        if (list) list.push(n);
-        else children.set(key, [n]);
-      }
-      catalog = nodes;
-      catalogByCode = byCode;
-      catalogChildren = children;
+      registerNodes(nodes);
+      baseCatalog = nodes;
       catalogLoaded = true;
       bump();
     })().finally(() => {
-      catalogPending = null;
+      if (catalogPending === p) catalogPending = null;
     });
+    catalogPending = p;
   }
   return catalogPending;
 }
 
+/** 乡镇索引（只有编码与名称，约 320KB gz）：后台加载，用于搜索乡镇与解析乡镇深链。 */
+export function ensureTownIndex(): Promise<void> {
+  if (townIndexLoaded) return Promise.resolve();
+  if (!townIndexPending) {
+    let p: Promise<void>;
+    p = (async () => {
+      const raw = await fetchGzJson<{ t: [string, string][] }>("towns-index.json.gz");
+      const nodes: CatalogNode[] = raw.t.map(([code, name]) => ({
+        code,
+        name,
+        level: 3,
+        parent: code.length >= 12 ? code.slice(0, 6) : null,
+        center: [0, 0],
+      }));
+      registerNodes(nodes);
+      townCatalog = nodes;
+      townIndexLoaded = true;
+      bump();
+    })().finally(() => {
+      if (townIndexPending === p) townIndexPending = null;
+    });
+    townIndexPending = p;
+  }
+  return townIndexPending;
+}
+
 export function isCatalogLoaded(): boolean {
   return catalogLoaded;
+}
+export function isTownIndexLoaded(): boolean {
+  return townIndexLoaded;
 }
 export function getCatalogNode(code: string | null | undefined): CatalogNode | undefined {
   if (!code) return undefined;
@@ -273,7 +308,7 @@ export function searchCatalog(query: string, limit = 8): SearchHit[] {
   const q = query.trim().replace(/\s+/g, "");
   if (!q || !catalogLoaded) return [];
   const scored: { node: CatalogNode; score: number }[] = [];
-  for (const node of catalog) {
+  const consider = (node: CatalogNode) => {
     const name = node.name;
     let score = -1;
     if (name === q) score = 0;
@@ -289,7 +324,9 @@ export function searchCatalog(query: string, limit = 8): SearchHit[] {
     }
     if (score < 0 && /^\d+$/.test(q) && node.code.startsWith(q)) score = 2.6;
     if (score >= 0) scored.push({ node, score });
-  }
+  };
+  for (const node of baseCatalog) consider(node);
+  if (townIndexLoaded) for (const node of townCatalog) consider(node);
   scored.sort((a, b) => a.score - b.score || a.node.level - b.node.level || a.node.code.localeCompare(b.node.code));
   return scored.slice(0, limit).map(({ node }) => ({ node, path: catalogPath(node.code) }));
 }
@@ -297,7 +334,11 @@ export function searchCatalog(query: string, limit = 8): SearchHit[] {
 /** 确保某节点对应层级数据已经加载，并返回要素。 */
 export async function ensureFeatureLoaded(code: string): Promise<Feature | null> {
   await ensureCatalog();
-  const node = catalogByCode.get(code);
+  let node = catalogByCode.get(code);
+  if (!node && /^\d{12}$/.test(code)) {
+    await ensureTownIndex();
+    node = catalogByCode.get(code);
+  }
   if (!node) return null;
   if (node.level === 0) {
     await ensureProvinces();

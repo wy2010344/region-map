@@ -3,7 +3,8 @@
  *   provinces.json.gz          省级边界 + 九段线
  *   prov/{省码}.json.gz        该省全部地市 + 区县边界
  *   towns/{县级码}.json.gz     该县的乡镇边界 + 村点位
- *   catalog.json.gz            全部节点目录（省/市/县/乡镇，供搜索与定位）
+ *   catalog.json.gz            省 / 市 / 县目录（供启动、面板与搜索）
+ *   towns-index.json.gz        乡镇索引 [编码, 名称]（搜索用，后台加载）
  *
  * 坐标 WGS84 近似（原始数据为 GCJ-02，地图本身只做纯矢量渲染，不做投影转换）。
  * 用法：node scripts/build-data.mjs
@@ -238,7 +239,11 @@ for (const unit of leafUnits) {
 }
 
 catalog.sort((a, b) => String(a[0]).localeCompare(String(b[0])));
-add(writeGz(path.join(OUT, "catalog.json.gz"), { n: catalog }));
+// 目录分两份：省/市/县（启动必需，小）与乡镇索引（仅编码+名称，搜索时后台加载，别拖慢首屏）
+const baseCatalog = catalog.filter((n) => n[2] <= 2);
+const townIndex = catalog.filter((n) => n[2] === 3).map((n) => [n[0], n[1]]);
+add(writeGz(path.join(OUT, "catalog.json.gz"), { n: baseCatalog }));
+add(writeGz(path.join(OUT, "towns-index.json.gz"), { t: townIndex }));
 
 console.log(`乡镇分片: ${townFiles} 个县，${townTotal} 个乡镇，${villageTotal} 个村点；缺失 ${townMissing}`);
 if (missing.length) console.log(`缺失示例: ${missing.slice(0, 20).join(", ")}${missing.length > 20 ? " …" : ""}`);
