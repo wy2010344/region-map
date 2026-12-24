@@ -253,10 +253,11 @@ const GeoPaths = memo(function GeoPaths({
       const b = townByCode.get(selected.code);
       if (b?.xbPath) selectedOverlay = b.xbPath;
     } else if (selected && selected.level === 1) {
+      // cb 已包含 pb，直接拼 cb 即可
       let d = "";
       for (const tb of townBundles) {
         const county = getLoadedFeature(tb.code);
-        if (county?.parent === selected.code) d += tb.cbPath + tb.pbPath;
+        if (county?.parent === selected.code) d += tb.cbPath;
       }
       if (d) selectedOverlay = d;
     }
@@ -268,12 +269,10 @@ const GeoPaths = memo(function GeoPaths({
       {showCities && <g className="map-layer-city">{visibleCities.map((f) => renderPath(f, "city"))}</g>}
       {showCounties && <g className="map-layer-county">{visibleCounties.map((f) => renderPath(f, "county"))}</g>}
       {showTowns && <g className="map-layer-town">{visibleTowns.map((f) => renderPath(f, "town"))}</g>}
-      {/* 边界叠加层：最细一级网格 + 从其推导的上级边界（县 → 市 → 省自下而上叠） */}
+      {/* 边界叠加层：必须从粗到细画（省 → 市 → 县 → 最细网格），重叠处外圈露出上级颜色、
+          内芯是最细网格，才能看出这条边同时属于哪几级；反过来画会被最粗的线盖住 */}
       <g className={`map-edges depth-${deepestLevel}`}>
-        {gridPaths.map((d, i) => (
-          <path key={`g${i}`} d={d} className="map-grid" fill="none" pointerEvents="none" />
-        ))}
-        {(["xb", "cb", "pb"] as const).map((tier) =>
+        {(["pb", "cb", "xb"] as const).map((tier) =>
           upper
             .filter((u) => u.tier === tier)
             .map((u, i) => (
@@ -286,6 +285,9 @@ const GeoPaths = memo(function GeoPaths({
               />
             )),
         )}
+        {gridPaths.map((d, i) => (
+          <path key={`g${i}`} d={d} className="map-grid" fill="none" pointerEvents="none" />
+        ))}
       </g>
       {decorPath && <path d={decorPath} className="map-decor" pointerEvents="none" />}
       {selectedOverlay && (
@@ -1066,12 +1068,36 @@ export const MapView = forwardRef<MapHandle, MapViewProps>(function MapView(
         </button>
       </div>
 
-      {/* 驻地着色图例 + 比例尺 */}
+      {/* 驻地着色图例 + 边界层级图例 + 比例尺 */}
       <div className="pointer-events-none absolute bottom-3 left-3 z-10 flex flex-col items-start gap-1.5">
         {showCities && (
           <div className="flex items-center gap-1.5 rounded-md border border-line bg-surface/90 px-2 py-1 text-[10.5px] text-muted shadow-sm">
             <span className="inline-block h-2.5 w-2.5 rounded-[2px] border border-line-strong bg-[var(--map-fill-seat)]" />
             {showTowns ? "县府驻地" : showCounties ? "政府驻地" : "省会"}
+          </div>
+        )}
+        {showCities && (
+          <div className="flex items-center gap-2 rounded-md border border-line bg-surface/90 px-2 py-1 text-[10px] text-muted shadow-sm">
+            <span className="flex items-center gap-1">
+              <i className="inline-block h-[3px] w-3.5 rounded-full bg-[var(--map-upper-prov)]" />
+              省界
+            </span>
+            {showCounties && (
+              <span className="flex items-center gap-1">
+                <i className="inline-block h-[3px] w-3.5 rounded-full bg-[var(--map-upper-city)]" />
+                市界
+              </span>
+            )}
+            {showTowns && (
+              <span className="flex items-center gap-1">
+                <i className="inline-block h-[3px] w-3.5 rounded-full bg-[var(--map-upper-county)]" />
+                县界
+              </span>
+            )}
+            <span className="flex items-center gap-1">
+              <i className="inline-block h-[2.5px] w-3 rounded-full bg-[var(--map-grid)]" />
+              {showTowns ? "镇网格" : showCounties ? "县网格" : "市网格"}
+            </span>
           </div>
         )}
         {scale && (

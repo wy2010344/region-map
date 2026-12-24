@@ -35,9 +35,9 @@
   --map-fill-hover: #f2e3b6;
   --map-fill-selected: #f4d88c;
   --map-grid: #c4b9a6;
-  --map-upper-county: #a97f47;
-  --map-upper-city: #7a5730;
-  --map-upper-prov: #4a3317;
+  --map-upper-county: #d4a23c;
+  --map-upper-city: #b0502b;
+  --map-upper-prov: #3e2a22;
   --map-stroke-selected: #b4562a;
   --map-decor: #9aa7b4;
   --map-label: #3d382f;
@@ -79,10 +79,10 @@
   --map-fill-seat: #46301f;
   --map-fill-hover: #3c3627;
   --map-fill-selected: #4a3d22;
-  --map-grid: #57524a;
-  --map-upper-county: #b99a6c;
-  --map-upper-city: #d6b688;
-  --map-upper-prov: #f2d6ab;
+  --map-grid: #5f5a52;
+  --map-upper-county: #d9b36c;
+  --map-upper-city: #ef9a62;
+  --map-upper-prov: #fbe7c8;
   --map-stroke-selected: #f0a06a;
   --map-decor: #5d6b78;
   --map-label: #dcd7cc;
@@ -163,17 +163,19 @@ body {
   stroke: none;
 }
 
-/* 边界叠加层：最细一级网格统一细色；上级边界由下级网格推导，层级越高颜色越深、线越粗 */
+/* 边界叠加层：从粗到细叠画，重叠处形成嵌套色带。
+   最细网格 1px；每高一级两侧各多露出 1px（总宽 +2px），
+   所以一条边同时属于县/市/省时，能数出几圈颜色就知道叠了几级。 */
 .map-grid {
   stroke: var(--map-grid);
-  stroke-width: 0.55;
+  stroke-width: 1;
   stroke-linejoin: round;
   stroke-linecap: round;
   vector-effect: non-scaling-stroke;
 }
 
 .map-edges.depth-0 .map-grid {
-  stroke-width: 0.75;
+  stroke-width: 1.2;
 }
 
 .map-upper {
@@ -184,17 +186,30 @@ body {
 
 .map-upper-xb {
   stroke: var(--map-upper-county);
-  stroke-width: 1.05;
+  stroke-width: 3;
 }
 
 .map-upper-cb {
   stroke: var(--map-upper-city);
-  stroke-width: 1.75;
+  stroke-width: 5;
 }
 
 .map-upper-pb {
   stroke: var(--map-upper-prov);
-  stroke-width: 2.6;
+  stroke-width: 7;
+}
+
+/* 当前只到市/县时，上面的层级少，总宽相应收窄，保持每级 1px 露边 */
+.map-edges.depth-1 .map-upper-pb {
+  stroke-width: 3;
+}
+
+.map-edges.depth-2 .map-upper-cb {
+  stroke-width: 3;
+}
+
+.map-edges.depth-2 .map-upper-pb {
+  stroke-width: 5;
 }
 
 .map-decor {

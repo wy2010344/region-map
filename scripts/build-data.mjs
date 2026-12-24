@@ -343,6 +343,8 @@ for (const unit of leafUnits) {
 
   // 上级边界以下级（乡镇）网格为准：县界轮廓取自本县乡镇并集，
   // 再按轮廓外侧相邻县的归属拆成县界（同市）/ 市界 / 省界（含国界、海岸）。
+  // 各层按「包含关系」累积：省界同时也是市界、县界，市界同时也是县界，
+  // 这样渲染时同一段重叠边可以叠出 4/3/2 层颜色（数圈数就知道这条边属于几级）。
   const outline = unionOutline(townTuples.map((t) => t[6]));
   const ownMeta = countyMeta.get(unit.code) ?? { prov: unit.code.slice(0, 2) + "0000", city: unit.code };
   const split = splitOutlineByClass(outline, (lon, lat) => {
@@ -353,8 +355,10 @@ for (const unit of leafUnits) {
     if (m.city !== ownMeta.city) return "cb";
     return "xb";
   });
+  const xbAll = [...split.xb, ...split.cb, ...split.pb];
+  const cbAll = [...split.cb, ...split.pb];
 
-  add(writeGz(path.join(OUT, "towns", `${unit.code}.json.gz`), { t: townTuples, s: seatTown, xb: split.xb, cb: split.cb, pb: split.pb }));
+  add(writeGz(path.join(OUT, "towns", `${unit.code}.json.gz`), { t: townTuples, s: seatTown, xb: xbAll, cb: cbAll, pb: split.pb }));
   add(writeGz(path.join(OUT, "villages", `${unit.code}.json.gz`), { v: villages }));
   townFiles += 1;
   townTotal += townTuples.length;
